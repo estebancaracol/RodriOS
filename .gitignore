@@ -1,0 +1,43 @@
+# Rust / Cargo
+target/
+**/*.rs.bk
+
+# Datos locales de RodriOS (historial y archivos recibidos)
+.rodrios-data/
+.rodrios/
+
+# Binarios / artefactos de build
+dist/
+*.exe
+*.msi
+*.dll
+*.pdb
+
+# Secretos y claves (no subir)
+.env
+.env.*
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+id_rsa
+id_ed25519
+*.secret
+secrets.*
+
+# Logs y temporales
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo
+
+# Sistema / editores
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
