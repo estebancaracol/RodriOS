@@ -583,7 +583,12 @@
   async function shutdownServer() {
     const btn = $('btnShutdown');
     if (!btn || btn.disabled) return;
-    if (!confirm('¿Apagar RodriOS Center?\n\nSe cerrará el servidor y se liberará el puerto. Todos los dispositivos se desconectarán. Para volver a usarlo tendrás que ejecutarlo de nuevo.')) return;
+    const sure = await window.rodriosConfirm({
+      title: '¿Apagar RodriOS Center?',
+      text: 'Se cerrará el servidor y se liberará el puerto. Todos los dispositivos se desconectarán. Para volver a usarlo tendrás que ejecutarlo de nuevo.',
+      ok: 'Apagar', danger: true,
+    });
+    if (!sure || btn.disabled) return;
     btn.disabled = true;
     const label = btn.querySelector('span');
     if (label) label.textContent = 'Apagando...';

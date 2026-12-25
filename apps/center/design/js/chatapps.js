@@ -27,7 +27,7 @@
   // Indica al programa de escritorio dónde dibujar cada servicio.
   function sync() {
     if (!native) return;
-    const shown = view.classList.contains('is-active') && active && !$('viewer')?.classList.contains('open');
+    const shown = view.classList.contains('is-active') && active && !$('viewer')?.classList.contains('open') && !document.querySelector('dialog[open]');
     const r = $('appsHost').getBoundingClientRect();
     const msg = JSON.stringify({
       open, show: shown ? active : null,
@@ -54,6 +54,7 @@
 
   document.addEventListener('rodrios:view', () => requestAnimationFrame(sync));
   window.addEventListener('resize', sync);
+  document.addEventListener('rodrios:overlay', sync);
   new ResizeObserver(sync).observe($('appsHost'));
   setInterval(sync, 300);
   render();

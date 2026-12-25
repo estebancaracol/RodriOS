@@ -24,7 +24,7 @@
   const terms = new Map(); // id de sesión -> { el, term, fit, ws }
   let projectId = localStorage.getItem('rodrios_term_project');
   let agentId = localStorage.getItem('rodrios_term_agent');
-  let denied = false, lastSig = '';
+  let denied = false, lastSig = '', handoffSeq = null;
 
   const visible = () => view.classList.contains('is-active');
   const sessionOf = (p, a) => data.sessions.find((s) => s.project_id === p && s.agent_id === a);
@@ -49,6 +49,13 @@
       Object.assign(data, overview);
       notifyFinished(list);
       tasks = list;
+      // Un comando escrito en PowerShell abrió un agente: ir a su pestaña.
+      const seq = data.handoff?.seq || 0;
+      if (handoffSeq !== null && seq > handoffSeq && visible()) {
+        ({ project_id: projectId, agent_id: agentId } = data.handoff);
+        setTimeout(() => showCurrent(true));
+      }
+      handoffSeq = seq;
     } catch (e) {
       if (e.status === 403) { denied = true; showError(e.message); }
       return;
@@ -156,7 +163,7 @@
   }
 
   // ---------- Equipo y panel ----------
-  const fillModels = (list, a) => { list.innerHTML = (models[logoKey(a)] || []).map((m) => `<option value="${esc(m)}"></option>`).join(''); };
+  const fillModels = (list, a) => { list.innerHTML = (models[logoKey(a)] || []).map((m) => `<option value="${esc(m.id)}" label="${esc(m.name)}"></option>`).join(''); };
   const TASK_LABEL = { running: 'En marcha', done: 'Terminada', stopped: 'Detenida sin informe', error: 'Falló' };
   const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const lasted = (s) => (s < 60 ? `${s} s` : `${Math.round(s / 60)} min`);
@@ -195,25 +202,24 @@
     if (rows().length >= MAX_TEAM || !teamAgents().length) return;
     const ai = $('teamAi').value;
     const row = document.createElement('div');
-    row.className = 'team-row';
-    row.innerHTML = `<span class="team-logo"></span>
-      <div class="team-fields">
-        <div class="team-line">
-          <select data-ai aria-label="IA">${teamAgents().map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
-          <input data-name maxlength="30" placeholder="Rol: diseño, pruebas…" aria-label="Rol del agente" />
-          <input data-model placeholder="Modelo: el predeterminado" aria-label="Modelo" />
-          <datalist></datalist>
-          <button type="button" class="btn btn-ghost btn-small" data-drop>Quitar</button>
-        </div>
-        <textarea data-task rows="2" maxlength="4000" placeholder="Su tarea"></textarea>
-      </div>`;
+    row.className = 'team-card';
+    row.innerHTML = `<button type="button" class="team-x" data-drop aria-label="Quitar agente" title="Quitar">×</button>
+      <div class="team-card-head"><span class="team-logo"></span></div>
+      <select data-ai aria-label="IA">${teamAgents().map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
+      <input data-name maxlength="30" placeholder="Rol: diseño, pruebas…" aria-label="Rol del agente" />
+      <input data-model placeholder="Modelo predeterminado" aria-label="Modelo" />
+      <datalist></datalist>
+      <textarea data-task rows="4" maxlength="4000" placeholder="Su tarea"></textarea>`;
     const list = row.querySelector('datalist');
     list.id = `models-${Math.random().toString(36).slice(2)}`;
     row.querySelector('[data-model]').setAttribute('list', list.id);
     if (ai) row.querySelector('[data-ai]').value = ai;
     $('teamRows').appendChild(row);
     syncRow(row);
+    syncAdd();
   }
+
+  const syncAdd = () => { $('teamAdd').hidden = !teamAgents().length || rows().length >= MAX_TEAM; };
 
   function syncRow(row) {
     const select = row.querySelector('[data-ai]');
@@ -223,7 +229,7 @@
     const model = row.querySelector('[data-model]');
     row.querySelector('.team-logo').innerHTML = logoOf(agent, agent?.name, 26);
     model.disabled = !agent?.models;
-    model.placeholder = agent?.models ? 'Modelo: el predeterminado' : 'El modelo se elige dentro de la IA';
+    model.placeholder = agent?.models ? 'Modelo predeterminado' : 'Se elige dentro de la IA';
     if (model.dataset.ai !== select.value) { model.value = ''; model.dataset.ai = select.value; }
     fillModels(row.querySelector('datalist'), agent);
   }
@@ -236,13 +242,13 @@
     $('teamAi').innerHTML = teamAgents().map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('') + '<option value="">Varias IA (elegir en cada agente)</option>';
     if ([...$('teamAi').options].some((o) => o.value === before) && $('teamRows').children.length) $('teamAi').value = before;
     if (!rows().length) { addRow(); addRow(); } else rows().forEach(syncRow);
-    $('teamAdd').hidden = !teamAgents().length;
+    syncAdd();
   }
 
   $('teamAi').addEventListener('change', () => rows().forEach(syncRow));
   $('teamAdd').addEventListener('click', addRow);
-  $('teamRows').addEventListener('change', (e) => { if (e.target.matches('[data-ai]')) syncRow(e.target.closest('.team-row')); });
-  $('teamRows').addEventListener('click', (e) => { if (e.target.closest('[data-drop]')) e.target.closest('.team-row').remove(); });
+  $('teamRows').addEventListener('change', (e) => { if (e.target.matches('[data-ai]')) syncRow(e.target.closest('.team-card')); });
+  $('teamRows').addEventListener('click', (e) => { if (e.target.closest('[data-drop]')) { e.target.closest('.team-card').remove(); syncAdd(); } });
 
   function renderBoard() {
     const sig = JSON.stringify([tasks, data.sessions, data.projects]);
@@ -318,21 +324,23 @@
     await refresh();
     showCurrent(true);
   }));
-  $('termClose').addEventListener('click', () => {
+  const ask = window.rodriosConfirm;
+  $('termClose').addEventListener('click', async () => {
     const s = sessionOf(projectId, agentId);
-    if (s && confirm('¿Cerrar esta terminal?\n\nSe detendrá lo que esté ejecutando.')) run(() => api(`/api/term/sessions/${s.id}`, 'DELETE'));
+    if (s && await ask({ title: '¿Cerrar esta terminal?', text: 'Se detendrá lo que esté ejecutando.', ok: 'Cerrar terminal', danger: true })) run(() => api(`/api/term/sessions/${s.id}`, 'DELETE'));
   });
-  $('termRemoveProject').addEventListener('click', () => {
+  $('termRemoveProject').addEventListener('click', async () => {
     const p = data.projects.find((x) => x.id === projectId);
-    if (p && confirm(`¿Quitar el proyecto "${p.name}" de la lista?\n\nSe cierran sus terminales. La carpeta y sus archivos NO se borran.`)) run(() => api(`/api/term/projects/${p.id}`, 'DELETE'));
+    if (p && await ask({ title: `¿Quitar el proyecto "${p.name}" de la lista?`, text: 'Se cierran sus terminales. La carpeta y sus archivos NO se borran.', ok: 'Quitar', danger: true })) run(() => api(`/api/term/projects/${p.id}`, 'DELETE'));
   });
-  $('termRemoveAgent').addEventListener('click', () => {
+  $('termRemoveAgent').addEventListener('click', async () => {
     const a = data.agents.find((x) => x.id === agentId);
-    if (a && confirm(`¿Quitar el agente "${a.name}"?\n\nSe cierran sus terminales en todos los proyectos.`)) run(() => api(`/api/term/agents/${a.id}`, 'DELETE'));
+    if (a && await ask({ title: `¿Quitar el agente "${a.name}"?`, text: 'Se cierran sus terminales en todos los proyectos.', ok: 'Quitar', danger: true })) run(() => api(`/api/term/agents/${a.id}`, 'DELETE'));
   });
   $('termProjectForm').addEventListener('submit', (e) => {
     e.preventDefault();
     run(async () => {
+      if (!$('termPath').value.trim()) throw new Error('Escribe la ruta de la carpeta');
       const p = await api('/api/term/projects', 'POST', { path: $('termPath').value });
       projectId = p.id; $('termPath').value = '';
     });
@@ -340,10 +348,25 @@
   $('termAgentForm').addEventListener('submit', (e) => {
     e.preventDefault();
     run(async () => {
+      if (!$('termAgentName').value.trim()) throw new Error('Escribe el nombre del agente');
       const a = await api('/api/term/agents', 'POST', { name: $('termAgentName').value, cmd: $('termAgentCmd').value });
       agentId = a.id; e.target.reset();
     });
   });
+
+  // Para añadir imágenes de referencia desde references.js.
+  window.rodriosTerm = {
+    project: () => data.projects.find((p) => p.id === projectId),
+    // Escribe en la terminal visible, sin pulsar Intro.
+    type: (text) => {
+      const t = terms.get(sessionOf(projectId, agentId)?.id);
+      if (!t || t.ws.readyState !== WebSocket.OPEN) return false;
+      t.ws.send(JSON.stringify({ t: 'i', d: text }));
+      t.term.focus();
+      return true;
+    },
+    error: showError,
+  };
 
   new ResizeObserver(() => { if (visible()) showCurrent(false); }).observe($('termStage'));
   document.addEventListener('rodrios:view', (e) => { if (e.detail === 'agentes') refresh().then(() => showCurrent(true)); });

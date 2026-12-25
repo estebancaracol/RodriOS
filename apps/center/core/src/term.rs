@@ -107,9 +107,20 @@ struct Session {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     output: Arc<Mutex<Output>>,
+    /// Clave secreta de una terminal PowerShell, para pedir que un agente se abra en su pestaña.
+    hook: Option<String>,
+}
+
+/// Última vez que un comando escrito en PowerShell abrió la pestaña de un agente.
+#[derive(Clone, Serialize)]
+struct Handoff {
+    seq: u64,
+    project_id: String,
+    agent_id: String,
 }
 
 pub struct Terminals {
+    handoff: Mutex<Option<Handoff>>,
     agents_file: PathBuf,
     projects_file: PathBuf,
     agents: Mutex<Vec<Agent>>,
@@ -166,6 +177,7 @@ impl Terminals {
         });
         let projects = read_json(&projects_file).unwrap_or_default();
         Self {
+            handoff: Mutex::new(None),
             agents_file,
             projects_file,
             agents: Mutex::new(with_shell_first(agents)),
@@ -232,12 +244,15 @@ impl Session {
 fn spawn_session(project: &Project, agent: &Agent) -> anyhow::Result<Session> {
     let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 })?;
 
+    let hook = (cfg!(windows) && agent.id == SHELL_ID).then(|| Uuid::new_v4().simple().to_string());
     let mut cmd = if cfg!(windows) {
         let mut c = CommandBuilder::new("powershell.exe");
         c.arg("-NoLogo");
         if !agent.cmd.is_empty() {
             // -NoExit: si el agente termina, queda la consola abierta en el proyecto.
             c.args(["-NoExit", "-Command", &agent.cmd]);
+        } else if hook.is_some() {
+            c.args(["-NoExit", "-Command", SHELL_HOOK]);
         }
         c
     } else {
@@ -250,6 +265,10 @@ fn spawn_session(project: &Project, agent: &Agent) -> anyhow::Result<Session> {
     };
     cmd.cwd(&project.path);
     cmd.env("TERM", "xterm-256color");
+    if let Some(key) = &hook {
+        cmd.env("RODRIOS_SESSION", key);
+        cmd.env("RODRIOS_PORT", crate::port().to_string());
+    }
 
     let mut child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
@@ -308,7 +327,103 @@ fn spawn_session(project: &Project, agent: &Agent) -> anyhow::Result<Session> {
         writer,
         killer: Mutex::new(killer),
         output,
+        hook,
     })
+}
+
+/// Funciones que se cargan en PowerShell. Solo usan comillas simples para pasar intactas.
+/// Si RodriOS no responde o no es un arranque de chat, el programa se ejecuta como siempre.
+const SHELL_HOOK: &str = r#"
+function global:Start-RodriAgent($name, $rest, $piped) {
+  $exe = Get-Command $name -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $exe) { Write-Error ($name + ' no está instalado'); return }
+  if ($piped) { $piped | & $exe @rest; return }
+  try {
+    $body = @{ key = $env:RODRIOS_SESSION; program = $name; args = @($rest | ForEach-Object { [string]$_ }); cwd = $PWD.ProviderPath } | ConvertTo-Json -Compress
+    $reply = Invoke-RestMethod -Method Post -Uri ('http://127.0.0.1:' + $env:RODRIOS_PORT + '/api/term/handoff') -Headers @{ 'X-RodriOS' = '1' } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 4
+    if ($reply.message) { Write-Host $reply.message -ForegroundColor Cyan }
+    if ($reply.handled) { return }
+  } catch {}
+  & $exe @rest
+}
+function global:claude { Start-RodriAgent 'claude' $args @($input) }
+function global:codex { Start-RodriAgent 'codex' $args @($input) }
+function global:opencode { Start-RodriAgent 'opencode' $args @($input) }
+"#;
+
+/// Solo los argumentos que abren un chat (nuevo, continuar o retomar). El resto de órdenes
+/// (`opencode models`, `claude -p`...) se quedan en PowerShell.
+fn opens_chat(program: &str, args: &[String]) -> bool {
+    // Acaban dentro de un comando de PowerShell: nada de comillas, espacios ni símbolos.
+    let safe = |s: &str| !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:/[]".contains(c));
+    if !args.iter().all(|a| safe(a)) {
+        return false;
+    }
+    let mut rest: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(i) = rest.iter().position(|a| *a == "--model" || *a == "-m") {
+        if rest.get(i + 1).is_none_or(|m| m.starts_with('-')) {
+            return false;
+        }
+        rest.drain(i..=i + 1);
+    }
+    let id = |s: &str| !s.starts_with('-');
+    match (program, rest.as_slice()) {
+        (_, []) => true,
+        ("claude", ["-c" | "--continue" | "-r" | "--resume"]) => true,
+        ("claude", ["-r" | "--resume", s]) => id(s),
+        ("opencode", ["-c" | "--continue"]) => true,
+        ("opencode", ["-s" | "--session", s]) => id(s),
+        ("codex", ["resume"] | ["resume", "--last"]) => true,
+        ("codex", ["resume", s]) => id(s),
+        _ => false,
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HandoffInput {
+    key: String,
+    program: String,
+    #[serde(default)]
+    args: Vec<String>,
+    cwd: String,
+}
+
+pub async fn handoff(State(state): State<AppState>, client: Client, Json(input): Json<HandoffInput>) -> Response {
+    if let Some(r) = deny(&client) {
+        return r;
+    }
+    // Con `charset`: Windows PowerShell 5.1 no asume UTF-8 y estropearía las tildes.
+    let reply = |handled: bool, message: String| {
+        ([(header::CONTENT_TYPE, "application/json; charset=utf-8")], serde_json::json!({ "handled": handled, "message": message }).to_string()).into_response()
+    };
+    let skip = |message: &str| reply(false, message.to_string());
+    if !opens_chat(&input.program, &input.args) || !std::path::Path::new(&input.cwd).is_dir() {
+        return skip("");
+    }
+    let t = &state.terminals;
+    let agent = {
+        let agents = lock(&t.agents);
+        agents.iter().find(|a| a.id == input.program && a.program() == input.program).or_else(|| agents.iter().find(|a| a.cmd == input.program)).cloned()
+    };
+    let mut sessions = lock(&t.sessions);
+    let project_id = sessions.values().find(|s| s.hook.as_deref() == Some(input.key.as_str())).map(|s| s.project_id.clone());
+    let (Some(agent), Some(project)) = (agent, project_id.and_then(|id| t.project(&id))) else {
+        return skip("");
+    };
+    if sessions.values().any(|s| s.project_id == project.id && s.agent_id == agent.id) {
+        return skip("RodriOS: ese agente ya tiene su pestaña abierta, se ejecuta aquí.");
+    }
+    let command = Agent { cmd: std::iter::once(input.program.as_str()).chain(input.args.iter().map(String::as_str)).map(|a| if a.contains(['[', ']']) { format!("'{a}'") } else { a.to_string() }).collect::<Vec<_>>().join(" "), ..agent.clone() };
+    // Se abre en la carpeta donde estaba PowerShell: "continuar" depende de ella.
+    let here = Project { path: input.cwd.clone(), ..project.clone() };
+    let Ok(session) = spawn_session(&here, &command) else {
+        return skip("");
+    };
+    sessions.insert(Uuid::new_v4().to_string(), Arc::new(session));
+    let mut handoff = lock(&t.handoff);
+    let seq = handoff.as_ref().map_or(1, |h| h.seq + 1);
+    *handoff = Some(Handoff { seq, project_id: project.id, agent_id: agent.id });
+    reply(true, format!("RodriOS: abierto en la pestaña {}.", agent.name))
 }
 
 fn without_queries(data: &[u8]) -> Vec<u8> {
@@ -443,7 +558,8 @@ pub async fn overview(State(state): State<AppState>, client: Client) -> Response
         .map(|a| serde_json::json!({ "id": a.id, "name": a.name, "cmd": a.cmd, "team": a.task_template().is_some(), "models": a.accepts_model() }))
         .collect();
     let projects = lock(&t.projects).clone();
-    Json(serde_json::json!({ "agents": agents, "projects": projects, "sessions": sessions })).into_response()
+    let handoff = lock(&t.handoff).clone();
+    Json(serde_json::json!({ "agents": agents, "projects": projects, "sessions": sessions, "handoff": handoff })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -538,20 +654,30 @@ pub struct OpenInput {
     model: String,
 }
 
+/// Modelos de Claude que se sugieren. Actualizar cuando salgan versiones nuevas.
+const CLAUDE_MODELS: [(&str, &str); 4] = [
+    ("claude-fable-5-2", "Claude Fable 5.2"),
+    ("claude-opus-5-6", "Claude Opus 5.6"),
+    ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
+];
+
 /// Modelos que se pueden sugerir para cada programa.
 pub async fn models(client: Client) -> Response {
     if let Some(r) = deny(&client) {
         return r;
     }
-    let codex: Vec<String> = crate::skills::home()
+    let codex: Vec<serde_json::Value> = crate::skills::home()
         .and_then(|h| read_json::<serde_json::Value>(&h.join(".codex").join("models_cache.json")))
         .and_then(|v| v.get("models")?.as_array().cloned())
         .unwrap_or_default()
         .iter()
         .filter(|m| m["visibility"] == "list")
-        .filter_map(|m| m["slug"].as_str().map(String::from))
+        .filter_map(|m| Some(serde_json::json!({ "id": m["slug"].as_str()?, "name": m["display_name"].as_str()? })))
         .collect();
-    Json(serde_json::json!({ "claude": ["fable", "opus", "sonnet", "haiku"], "codex": codex })).into_response()
+    // Se envía el identificador completo para que la versión mostrada sea la que se usa.
+    let claude: Vec<_> = CLAUDE_MODELS.iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect();
+    Json(serde_json::json!({ "claude": claude, "codex": codex })).into_response()
 }
 
 /// Devuelve la terminal de esa celda, creándola si no existe.
@@ -681,6 +807,17 @@ mod tests {
         assert_eq!(claude.with_model("opus").unwrap().task_template().unwrap(), "claude --model 'opus' '{prompt}'");
         assert!(claude.with_model("x'; rm -r .").is_err());
         assert!(claude.with_model("--dangerously-skip-permissions").is_err());
+    }
+
+    #[test]
+    fn only_chat_starts_are_moved_to_a_tab() {
+        let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        for (p, a) in [("opencode", ""), ("opencode", "-c"), ("claude", "--resume abc-123"), ("codex", "resume --last"), ("claude", "--model opus -c")] {
+            assert!(opens_chat(p, &args(a)), "{p} {a}");
+        }
+        for (p, a) in [("opencode", "models"), ("claude", "-p hola"), ("codex", "exec x"), ("claude", "--version"), ("claude", "-r a;b"), ("claude", "--model"), ("opencode", "-s -x")] {
+            assert!(!opens_chat(p, &args(a)), "{p} {a}");
+        }
     }
 
     #[test]

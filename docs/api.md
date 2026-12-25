@@ -24,13 +24,16 @@ Generado a partir de `apps/center/core/src/main.rs`. Las peticiones que no son d
 | `/api/shutdown` | POST |
 | `/api/term` | GET |
 | `/api/term/models` | GET |
+| `/api/term/handoff` | POST |
+| `/api/term/projects/:id/reference` | POST |
 | `/api/skills` | GET |
 | `/api/skills/update` | POST |
 | `/api/skills/preview` | GET |
 | `/api/skills/install` | POST |
 | `/api/skills/remove` | POST |
 | `/api/skills/create` | POST |
-| `/api/skills/translate` | POST |
+| `/api/translator` | GET, POST |
+| `/api/translator/files/:name` | GET |
 | `/api/skills/ai/questions` | POST |
 | `/api/skills/ai/draft` | POST |
 | `/api/term/projects` | POST |

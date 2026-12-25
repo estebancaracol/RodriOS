@@ -47,7 +47,8 @@ pub struct Skills {
     /// Evita dos descargas a la vez sobre la misma carpeta.
     busy: tokio::sync::Mutex<()>,
     pub(crate) ai_busy: tokio::sync::Mutex<()>,
-    pub(crate) translations: PathBuf,
+    pub(crate) translator: PathBuf,
+    pub(crate) downloading: tokio::sync::Mutex<()>,
 }
 
 impl Skills {
@@ -56,7 +57,8 @@ impl Skills {
             dir: base_dir.join("skill-sources"),
             busy: Default::default(),
             ai_busy: Default::default(),
-            translations: base_dir.join("skill-translations"),
+            translator: base_dir.join("translator"),
+            downloading: Default::default(),
         }
     }
 }

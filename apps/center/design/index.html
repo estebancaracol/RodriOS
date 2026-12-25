@@ -93,6 +93,7 @@
       </nav>
 
             <div class="sidebar-footer">
+        <div class="ai-web" id="aiWeb" role="group" aria-label="IA en la web"></div>
         <div class="core-status">
           <span class="status-dot status-dot-warn" id="coreDot" aria-hidden="true"></span>
           <div class="core-status-text">
@@ -310,7 +311,7 @@
           </div>
           <div class="term-top" id="termTop">
             <div class="term-projects" id="termProjects"></div>
-            <form class="term-form" id="termProjectForm">
+            <form class="term-form" id="termProjectForm" novalidate>
               <input id="termPath" placeholder="Ruta de la carpeta, ej: C:\RodriOS" aria-label="Ruta del proyecto" required />
               <button class="btn btn-secondary btn-small" type="submit">Añadir proyecto</button>
             </form>
@@ -322,8 +323,10 @@
             <select id="teamAi"></select>
             <label for="teamGoal">Objetivo común</label>
             <textarea id="teamGoal" rows="2" maxlength="4000" placeholder="Ej: añadir un modo claro a la aplicación"></textarea>
-            <div id="teamRows"></div>
-            <button class="btn btn-secondary btn-small" type="button" id="teamAdd">+ Añadir agente</button>
+            <div class="team-grid">
+              <div id="teamRows"></div>
+              <button class="team-add" type="button" id="teamAdd"><b>+</b>Añadir agente</button>
+            </div>
             <button class="btn btn-primary" type="submit">Poner al equipo a trabajar</button>
           </form>
           <div class="board" id="boardView" hidden>
@@ -360,10 +363,12 @@
             </details>
             <div class="skill-sources" id="skillSources"></div>
             <div class="skill-tools">
-              <input id="skillSearch" type="search" placeholder="Buscar skills: pdf, diseño, pruebas…" aria-label="Buscar skills" />
+              <input id="skillSearch" type="search" placeholder="Qué necesitas: revisar errores, hacer presentaciones, pdf…" aria-label="Buscar skills" />
               <label>Instalar para <select id="skillTarget"><option value="claude">Claude Code y OpenCode</option><option value="codex">Codex y OpenCode</option></select></label>
               <label>En <select id="skillScope"></select></label>
             </div>
+            <div class="skill-ais" id="skillAis" role="group" aria-label="Mostrar skills de cada IA"></div>
+            <div class="chips2" id="skillNeeds" role="group" aria-label="Filtrar por necesidad"></div>
             <p class="term-error" id="skillError" role="alert" hidden></p>
             <div class="board-head"><h3>Instaladas</h3></div>
             <div id="skillInstalled"></div>
@@ -375,7 +380,7 @@
               <div id="termAgents"></div>
               <details>
                 <summary>Añadir agente</summary>
-                <form class="term-form column" id="termAgentForm">
+                <form class="term-form column" id="termAgentForm" novalidate>
                   <input id="termAgentName" placeholder="Nombre" aria-label="Nombre del agente" required />
                   <input id="termAgentCmd" placeholder="Comando, ej: claude" aria-label="Comando de arranque" />
                   <button class="btn btn-secondary btn-small" type="submit">Guardar</button>
@@ -385,10 +390,12 @@
             <div class="term-main">
               <div class="term-bar">
                 <span id="termTitle"></span>
+                <button class="btn btn-ghost btn-small" type="button" id="termImagesBtn" title="También puedes pegar una imagen con Ctrl+V">Imágenes</button>
                 <button class="btn btn-ghost btn-small" type="button" id="termClose" hidden>Cerrar terminal</button>
                 <button class="btn btn-ghost btn-small" type="button" id="termRemoveProject" hidden>Quitar proyecto</button>
                 <button class="btn btn-ghost btn-small" type="button" id="termRemoveAgent" hidden>Quitar agente</button>
               </div>
+              <div class="term-images" id="termImages" hidden></div>
               <div class="term-stage" id="termStage">
                 <div class="term-empty" id="termEmpty">
                   <p id="termEmptyText"></p>
@@ -417,11 +424,16 @@
   </div>
 
   <script src="./js/logos.js" defer></script>
+  <script src="./js/ui.js" defer></script>
+  <script src="./js/ai-web.js" defer></script>
   <script src="./js/main.js" defer></script>
   <script src="./vendor/xterm.js" defer></script>
   <script src="./vendor/addon-fit.js" defer></script>
   <script src="./js/terminal.js" defer></script>
+  <script src="./js/references.js" defer></script>
   <script src="./js/chatapps.js" defer></script>
+  <script src="./js/skill-find.js" defer></script>
+  <script src="./js/translate-md.js" defer></script>
   <script src="./js/skills.js" defer></script>
   <script src="./js/skill-creator.js" defer></script>
   <!-- Visor de transferencias -->

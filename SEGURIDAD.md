@@ -10,6 +10,9 @@ RodriOS puede abrir terminales en tu PC. Trátalo como un programa con acceso co
 - Los archivos recibidos que podrían ejecutar código en el navegador se abren aislados.
 - Skills: fuentes fijas, nada se ejecuta al descargar ni al instalar, no se sobrescriben las tuyas y las creadas aquí no pueden llevar comandos de ejecución automática.
 - Las consultas de IA se hacen en una carpeta vacía: Claude sin herramientas; Codex en modo de solo lectura.
+- Las ventanas de IA en la web abren direcciones fijas y no reciben ningún puente hacia RodriOS.
+- El paso de un comando de PowerShell a la pestaña de un agente exige una clave propia de esa terminal y solo admite formas conocidas de abrir un chat.
+- La traducción se hace en el propio PC y el texto no se envía a ningún sitio. El motor y el modelo se descargan de direcciones fijas de Mozilla y solo se instalan si su huella SHA-256 coincide.
 
 ## Lo que NO hace
 - **No cifra el tráfico.** Usa HTTP en tu red local: alguien en la misma red podría leer lo que compartes, incluido el PIN. No lo uses en Wi‑Fi públicas ni lo expongas a internet.
@@ -22,6 +25,7 @@ RodriOS puede abrir terminales en tu PC. Trátalo como un programa con acceso co
 - Al usar las funciones de IA, tu idea, tus respuestas o el texto de la skill se envían a Anthropic u OpenAI con tu cuenta.
 - Al descargar el catálogo se contacta con GitHub.
 - Los chats cargan las webs de WhatsApp y Telegram.
+- Los botones de IA en la web cargan las páginas de Anthropic, OpenAI y Google.
 
 ## Informar de un problema
 Abre un *issue* sin incluir datos personales, PIN ni claves.

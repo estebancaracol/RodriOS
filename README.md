@@ -4,6 +4,8 @@ Centro personal que corre en tu PC. Permite compartir texto y archivos con tus m
 
 > Proyecto personal en desarrollo. Probado solo en Windows 11. Lee [SEGURIDAD.md](SEGURIDAD.md) antes de usarlo.
 
+![Terminales: proyectos, agentes y una terminal de OpenCode](docs/img/terminales.jpg)
+
 ## Qué hace
 
 ### Compartir por Wi-Fi
@@ -14,13 +16,25 @@ Centro personal que corre en tu PC. Permite compartir texto y archivos con tus m
 ### Agentes
 - Matriz de proyectos y agentes: cada combinación abre una terminal real.
 - Incluye PowerShell, Claude Code, Codex y OpenCode, y permite añadir otros comandos.
+- Al escribir `claude`, `codex` u `opencode` en la terminal de PowerShell para abrir un chat (también con `-c`, `resume` o `--model`), se abre en la pestaña de ese agente. Los demás comandos se ejecutan en PowerShell.
+- La lista de modelos muestra nombre y versión (la de Claude es fija dentro del programa; la de Codex se lee de tu instalación).
+- Imágenes de referencia: copia al proyecto (`.rodrios/referencias/`) una imagen recibida, o pégala con Ctrl+V sobre la terminal; se escribe su ruta para que el agente la lea.
 - Modo "Equipo": define un objetivo común y coordina hasta 8 agentes con rol y tarea propios (de una misma IA o de varias).
 - Panel con estado de cada tarea e informes. El estado "espera tu respuesta" se infiere del texto de la terminal y puede no ser exacto.
 
+![Equipo: una tarjeta por agente con su rol y tarea](docs/img/equipo.jpg)
+
 ### Skills
 - Catálogo basado en [anthropics/skills](https://github.com/anthropics/skills) y [openai/plugins](https://github.com/openai/plugins). La descarga es manual.
-- Permite revisar, leer en español (traducción automática con Claude), instalar y quitar skills.
+- Permite revisar, leer en español (traducción automática hecha en tu PC con el motor y el modelo de Mozilla; se descargan una vez, 41,6 MB), instalar y quitar skills.
+- Interruptores para ver las skills de Claude Code, Codex u OpenCode (OpenCode usa los dos formatos).
+- Búsqueda local en el catálogo, con palabras en español, filtros por necesidad y resultados ordenados.
 - Creador de skills propias: describes la idea, la IA (Claude o Codex) hace preguntas, genera un borrador y puedes corregirlo antes de guardarlo.
+
+![Skills: búsqueda, filtros por IA y catálogo](docs/img/skills.jpg)
+
+### IA en la web
+- Tres botones abren Claude, ChatGPT y Gemini en su versión web, en ventanas pequeñas siempre visibles. Usas tu cuenta en cada sitio y se aplican sus límites. Algunos inicios de sesión pueden no permitirse dentro de una ventana incrustada.
 
 ### Chats
 - En la aplicación de escritorio, WhatsApp Web y Telegram Web se muestran dentro de la ventana.
@@ -84,4 +98,4 @@ Este proyecto abre terminales y expone un servidor local en tu red. Revisa [SEGU
 - Incluye [xterm.js](https://xtermjs.org) (MIT) en `apps/center/design/vendor/`.
 - Usa trazados de [@lobehub/icons](https://github.com/lobehub/lobe-icons) (MIT) y [Simple Icons](https://simpleicons.org) (CC0).
 
-Las marcas y logotipos pertenecen a sus respectivos dueños. Este proyecto no está afiliado ni respaldado por Anthropic, OpenAI, OpenCode, WhatsApp ni Telegram. Las skills descargadas desde repositorios externos conservan sus propias licencias.
+Las marcas y logotipos pertenecen a sus respectivos dueños. Este proyecto no está afiliado ni respaldado por Anthropic, OpenAI, OpenCode, WhatsApp ni Telegram. Las skills descargadas desde repositorios externos conservan sus propias licencias. El motor de traducción y el modelo (Mozilla, MPL 2.0) no se incluyen en este repositorio: la aplicación los descarga cuando lo pides.

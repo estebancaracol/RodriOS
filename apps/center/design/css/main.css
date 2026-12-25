@@ -1356,9 +1356,6 @@ svg.i { flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; str
 .team textarea { width: 100%; resize: vertical; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; color: inherit; font: inherit; padding: 9px 12px; }
 .team-help, .board-none, .board-meta { color: var(--text-muted); font-size: 12px; }
 .team > label { font-weight: 600; font-size: 13px; }
-.team-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; margin-bottom: 12px; }
-.team-logo { padding-top: 6px; }
-.team > .btn { align-self: flex-start; flex-shrink: 0; }
 .board-head { display: flex; justify-content: space-between; align-items: center; }
 .board-card { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: start; width: 100%; text-align: left; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; color: inherit; font: inherit; margin-bottom: 8px; }
 button.board-card { cursor: pointer; }
@@ -1377,14 +1374,9 @@ button.board-card { cursor: pointer; }
 
 /* Equipo con modelos, y skills */
 .term-agent em { max-width: 100%; font-style: normal; font-size: 9.5px; line-height: 12px; opacity: .5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.team select, .skill-tools select, .skill-tools input, .team-line input, #termModel { background: var(--bg-elevated); color: var(--text-soft); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; }
-.team-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.team-line { display: flex; flex-wrap: wrap; gap: 6px; }
-.team-line input { flex: 1; min-width: 140px; }
-.team-line input:disabled { opacity: .5; }
-.team-fields textarea { width: 100%; }
+.team select, .skill-tools select, .skill-tools input, #termModel { background: var(--bg-elevated); color: var(--text-soft); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; }
 #termModel { width: 240px; text-align: center; }
-#termModel[hidden], .team-line select[hidden] { display: none; }
+#termModel[hidden] { display: none; }
 .skills { scrollbar-width: thin; scrollbar-color: #2a3644 transparent; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .skills[hidden] { display: none; }
 .skills > * { flex-shrink: 0; }
@@ -1408,3 +1400,66 @@ button.board-card { cursor: pointer; }
 #creModel { width: 240px; }
 #creDraft label { display: block; }
 .skill-warn { color: #f0b45c !important; font-size: 12.5px; }
+
+/* Desplegables, sugerencias y confirmaciones con el estilo del sitio */
+:root { color-scheme: dark; }
+select, ::picker(select) { appearance: base-select; }
+.team select, .skill-tools select { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; cursor: pointer; }
+select::picker-icon { color: var(--text-muted); font-size: 10px; }
+::picker(select), .menu { background: var(--bg-elevated-2); border: 1px solid var(--border-soft); border-radius: 12px; padding: 5px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+::picker(select) { margin-top: 6px; max-height: 280px; }
+select option, .menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 0; padding: 8px 10px; border-radius: 8px; color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
+select option:hover, select option:focus-visible, .menu button:hover, .menu button.on { background: var(--bg-hover); outline: none; }
+select option:checked { background: rgba(79,140,255,.18); }
+select option::checkmark { order: 1; margin-left: auto; color: #8fbeff; }
+.menu { position: fixed; z-index: 130; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #2a3644 transparent; }
+.menu button { flex-shrink: 0; overflow-wrap: anywhere; }
+.menu button[data-value=""] { color: var(--text-muted); }
+
+.dlg { width: min(420px, calc(100vw - 32px)); padding: 22px; color: var(--text); background: var(--bg-elevated); border: 1px solid var(--border-soft); border-radius: 18px; box-shadow: 0 24px 70px rgba(0,0,0,.55); }
+.dlg[open] { animation: v2toastIn .25s var(--ease); }
+.dlg::backdrop { background: rgba(4,6,10,.62); backdrop-filter: blur(6px); }
+.dlg h3 { font-size: 16px; margin-bottom: 8px; }
+.dlg p { font-size: 13px; line-height: 1.6; color: var(--text-muted); white-space: pre-line; overflow-wrap: anywhere; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
+/* Equipo: una tarjeta por agente, en paralelo */
+.team > .btn { align-self: flex-start; }
+.team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; counter-reset: agente; }
+#teamRows { display: contents; }
+.team-card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 14px; counter-increment: agente; animation: v2rise .3s var(--ease); }
+.team-card:focus-within { border-color: rgba(79,140,255,.55); }
+.team-card-head { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.team-card-head::after { content: "Agente " counter(agente); font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.team-logo { height: 30px; display: flex; align-items: center; justify-content: center; }
+.team-x { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 8px; font-size: 16px; line-height: 1; color: var(--text-muted); }
+.team-x:hover { background: rgba(240,106,106,.14); color: #ff9c9c; }
+.team .team-card input, .team .team-card select, .team .team-card textarea { width: 100%; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--border-soft); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; }
+.team .team-card textarea { flex: 1; min-height: 110px; resize: vertical; }
+.team .team-card input:disabled { opacity: .5; }
+.team .team-card select[hidden] { display: none; }
+.team-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 180px; border: 1.5px dashed #34465c; border-radius: 14px; background: rgba(79,140,255,.03); color: var(--text-muted); font-weight: 600; font-size: 13px; }
+.team-add:hover { border-color: rgba(79,140,255,.6); background: rgba(79,140,255,.07); color: var(--text); }
+.team-add b { font-size: 26px; font-weight: 400; line-height: 1; }
+
+/* Interruptores por IA en Skills */
+.skill-ais { display: flex; flex-wrap: wrap; gap: 14px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.switch i { width: 34px; height: 20px; border-radius: 99px; background: #2a3644; position: relative; transition: background .2s; }
+.switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #9aa8ba; transition: transform .2s var(--ease), background .2s; }
+.switch[aria-checked="true"] { color: var(--text); }
+.switch[aria-checked="true"] i { background: var(--accent); }
+.switch[aria-checked="true"] i::after { transform: translateX(14px); background: #fff; }
+
+/* IA en la web e imágenes de referencia */
+.ai-web { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+.ai-web button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--border-soft); background: rgba(255,255,255,.04); color: var(--text); transition: transform .2s var(--ease), border-color .2s; }
+.ai-web button:hover { transform: translateY(-2px); border-color: var(--accent); background: rgba(79,140,255,.14); }
+.term-images { display: flex; gap: 10px; overflow-x: auto; flex-shrink: 0; padding: 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); scrollbar-width: thin; scrollbar-color: #2a3644 transparent; }
+.term-images[hidden] { display: none; }
+.term-images figure { margin: 0; flex-shrink: 0; width: 132px; }
+.term-images img { width: 132px; height: 88px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border-soft); display: block; }
+.term-images figcaption { display: flex; gap: 4px; margin-top: 4px; }
+.term-images button { flex: 1; font-size: 11.5px; font-weight: 600; padding: 4px; border-radius: 7px; background: rgba(255,255,255,.06); }
+.term-images button:hover { background: rgba(79,140,255,.22); }
+.term-images p { font-size: 12px; color: var(--text-muted); }

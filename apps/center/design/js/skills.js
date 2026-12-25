@@ -9,7 +9,14 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const TARGET = { claude: 'Claude Code', codex: 'Codex' };
   const PAGE = 60;
-  let data = { sources: [], catalog: [], installed: [] }, previews = new Map(), busy = '';
+  // Qué IA puede usar cada skill. OpenCode lee los dos formatos.
+  const AIS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
+  const SOURCE_TARGET = { anthropic: 'claude', openai: 'codex' };
+  let shown;
+  try { shown = new Set(JSON.parse(localStorage.getItem('rodrios_skill_ais'))); } catch {}
+  if (!shown?.size) shown = new Set(Object.keys(AIS));
+  const usable = (target) => shown.has(target) || shown.has('opencode');
+  let data = { sources: [], catalog: [], installed: [] }, previews = new Map(), busy = '', need = '', translator = { installed: false, bytes: 0 }, worker = null, jobs = 0, progress = 0;
 
   async function api(url, method = 'GET', body) {
     const res = await fetch(url, {
@@ -25,7 +32,28 @@
   const showError = (msg) => { $('skillError').textContent = msg || ''; $('skillError').hidden = !msg; };
   const scope = () => $('skillScope').value;
 
+  // Envía fragmentos al motor, que trabaja en segundo plano para no congelar la ventana.
+  function engine(texts, onProgress) {
+    worker ||= new Worker('./js/translate-worker.js');
+    const id = ++jobs;
+    return new Promise((resolve, reject) => {
+      const done = (fn, value) => { worker?.removeEventListener('message', listen); clearTimeout(timer); fn(value); };
+      const stop = () => { worker?.terminate(); worker = null; reject(new Error('El traductor no respondió')); };
+      let timer = setTimeout(stop, 120000);
+      const listen = ({ data: m }) => {
+        if (m.id !== id) return;
+        if (m.error) return done(reject, new Error(m.error));
+        if (m.results) return done(resolve, m.results);
+        clearTimeout(timer); timer = setTimeout(stop, 120000);
+        onProgress?.(m.progress);
+      };
+      worker.addEventListener('message', listen);
+      worker.postMessage({ id, texts });
+    });
+  }
+
   async function refresh() {
+    try { translator = await api('/api/translator'); } catch {}
     try { data = await api(`/api/skills?project_id=${encodeURIComponent(scope())}`); } catch (e) { showError(e.message); }
     render();
   }
@@ -47,9 +75,13 @@
     if (p.error) return `<p>${esc(p.error)}</p>`;
     const scripts = p.files.filter((f) => f.script).map((f) => f.path);
     const warnings = p.warnings.length ? `<p class="skill-warn">Revísala con atención: ${esc(p.warnings.join(' · '))}.</p>` : '';
+    const size = `${(translator.bytes / 1e6).toFixed(1).replace('.', ',')} MB`;
+    const action = translator.installed
+      ? `<button type="button" class="btn btn-secondary btn-small" data-translate="${esc(key)}"${busy ? ' disabled' : ''}>${busy === `es:${key}` ? `Traduciendo… ${Math.round(progress * 100)} %` : 'Leer en español'}</button>`
+      : `<button type="button" class="btn btn-secondary btn-small" data-get-translator${busy ? ' disabled' : ''}>${busy === 'translator' ? 'Descargando…' : `Instalar traductor (${size})`}</button><p>Se descarga de Mozilla una sola vez. Después traduce en tu PC, gratis y sin enviar el texto a ningún sitio.</p>`;
     const es = p.spanish
-      ? `<p><strong>Traducción automática</strong> para leer; el agente usa el original y manda el original.${p.truncated ? ' Está recortada.' : ''}</p><pre>${esc(p.spanish)}</pre><p><strong>Original</strong></p>`
-      : `<button type="button" class="btn btn-secondary btn-small" data-translate="${esc(key)}"${busy ? ' disabled' : ''}>${busy === `es:${key}` ? 'Traduciendo…' : 'Leer en español'}</button>`;
+      ? `<p><strong>Traducción automática</strong> hecha en tu PC, para leer; el agente usa el original.${p.content.length >= 40000 ? ' Está recortada.' : ''} <button type="button" class="btn btn-secondary btn-small" data-untranslate="${esc(key)}">Quitar traducción</button></p><pre>${esc(p.spanish)}</pre><p><strong>Original</strong></p>`
+      : `${p.esError ? `<p class="skill-warn">${esc(p.esError)}</p>` : ''}${action}`;
     return `<p>${p.files.length} archivo(s)${scripts.length ? `. Scripts que el agente podría ejecutar: ${esc(scripts.join(', '))}` : ', sin scripts'}.</p>${warnings}${es}<pre>${esc(p.content)}</pre>`;
   }
 
@@ -59,7 +91,9 @@
       ${busy === s.id ? 'Descargando…' : `${s.commit ? 'Actualizar' : 'Descargar'} ${esc(s.name)}`}</button>
       <span>${s.commit ? `versión ${esc(s.commit)} · ${new Date(s.updated * 1000).toLocaleDateString()}` : 'sin descargar'}</span>`).join('');
 
-    $('skillInstalled').innerHTML = data.installed.map((s) => `<div class="skill-card"><div class="skill-head">
+    $('skillAis').innerHTML = Object.entries(AIS).map(([id, name]) => `<button type="button" class="switch" role="switch" aria-checked="${shown.has(id)}" data-ai-switch="${id}"><i></i>${window.rodriosLogo(id, name, 16)}${name}</button>`).join('');
+
+    $('skillInstalled').innerHTML = data.installed.filter((s) => usable(s.target)).map((s) => `<div class="skill-card"><div class="skill-head">
       <strong>${esc(s.folder)}</strong><span class="skill-tag">${TARGET[s.target]} · ${s.project_id ? 'este proyecto' : 'todo el PC'}</span>
       ${s.managed ? `<button type="button" class="btn btn-ghost btn-small" data-remove="${esc(s.folder)}" data-target="${esc(s.target)}" data-project="${esc(s.project_id)}">Quitar</button>` : '<span class="skill-tag">instalada por ti</span>'}
       </div><p>${esc(s.description)}</p>${details(`installed:${s.target}:${s.project_id}:${s.folder}`, open)}</div>`).join('') || '<p class="board-none">No hay skills instaladas aquí.</p>';
@@ -68,8 +102,9 @@
   }
 
   function renderList() {
-    const words = $('skillSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = data.catalog.filter((s) => words.every((w) => `${s.key} ${s.name} ${s.description}`.toLowerCase().includes(w)));
+    const { find, NEEDS } = window.rodriosFinder;
+    $('skillNeeds').innerHTML = [{ id: '', name: 'Todas' }, ...NEEDS].map((n) => `<button type="button" class="chip2${n.id === need ? ' on' : ''}" data-need="${n.id}">${n.name}</button>`).join('');
+    const found = find(data.catalog.filter((s) => usable(SOURCE_TARGET[s.source])), $('skillSearch').value, need);
     $('skillCount').textContent = `Catálogo (${found.length})`;
     const open = openKeys();
     $('skillList').innerHTML = found.slice(0, PAGE).map((s) => `<div class="skill-card"><div class="skill-head">
@@ -91,18 +126,47 @@
   }
 
   $('skillsView').addEventListener('click', (e) => {
+    if (e.target.closest('[data-get-translator]')) return run('translator', async () => { translator = await api('/api/translator', 'POST'); });
+    const off = e.target.closest('[data-untranslate]');
+    if (off) {
+      const p = previews.get(off.dataset.untranslate);
+      previews.set(off.dataset.untranslate, { ...p, spanish: '', cached: p.spanish });
+      return render();
+    }
     const b = e.target.closest('[data-translate]');
     if (!b) return;
     const key = b.dataset.translate;
+    // Si ya se tradujo, se muestra al instante.
+    if (previews.get(key).cached) {
+      previews.set(key, { ...previews.get(key), spanish: previews.get(key).cached });
+      return render();
+    }
     run(`es:${key}`, async () => {
-      const r = await api('/api/skills/translate', 'POST', { key });
-      previews.set(key, { ...previews.get(key), spanish: r.text, truncated: r.truncated });
+      progress = 0;
+      try {
+        const spanish = await window.rodriosTranslateMarkdown(previews.get(key).content, (texts) => engine(texts, (p) => { progress = p; render(); }));
+        previews.set(key, { ...previews.get(key), spanish, esError: '' });
+      } catch (e) {
+        previews.set(key, { ...previews.get(key), esError: e.message });
+      }
     });
   });
 
   // "toggle" no burbujea: se escucha en fase de captura.
   $('skillsView').addEventListener('toggle', (e) => { if (e.target.open && e.target.dataset.key) preview(e.target.dataset.key); }, true);
   $('skillSearch').addEventListener('input', renderList);
+  $('skillAis').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ai-switch]');
+    if (!b) return;
+    const id = b.dataset.aiSwitch;
+    if (!shown.delete(id)) shown.add(id);
+    localStorage.setItem('rodrios_skill_ais', JSON.stringify([...shown]));
+    render();
+  });
+  $('skillNeeds').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-need]');
+    if (b) { need = b.dataset.need; renderList(); }
+  });
   $('skillScope').addEventListener('change', refresh);
   $('skillSources').addEventListener('click', (e) => {
     const b = e.target.closest('[data-update]');
@@ -114,12 +178,16 @@
     const s = data.catalog.find((x) => x.key === b.dataset.install);
     const target = $('skillTarget').value;
     const where = scope() ? `el proyecto ${$('skillScope').selectedOptions[0].textContent}` : 'todo el PC';
-    if (!confirm(`¿Instalar "${s.name}" para ${TARGET[target]} en ${where}?\n\n${s.scripts ? 'Incluye scripts que el agente podría ejecutar. ' : ''}Revisa su contenido antes si no lo has hecho.`)) return;
-    run('install', () => api('/api/skills/install', 'POST', { key: s.key, target, project_id: scope() }));
+    const project_id = scope();
+    window.rodriosConfirm({
+      title: `¿Instalar "${s.name}"?`,
+      text: `Para ${TARGET[target]} en ${where}.\n\n${s.scripts ? 'Incluye scripts que el agente podría ejecutar. ' : ''}Revisa su contenido antes si no lo has hecho.`,
+      ok: 'Instalar',
+    }).then((yes) => { if (yes) run('install', () => api('/api/skills/install', 'POST', { key: s.key, target, project_id })); });
   });
-  $('skillInstalled').addEventListener('click', (e) => {
+  $('skillInstalled').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-remove]');
-    if (b && confirm(`¿Quitar la skill "${b.dataset.remove}"?`)) {
+    if (b && await window.rodriosConfirm({ title: `¿Quitar la skill "${b.dataset.remove}"?`, ok: 'Quitar', danger: true })) {
       run('remove', () => api('/api/skills/remove', 'POST', { folder: b.dataset.remove, target: b.dataset.target, project_id: b.dataset.project }));
     }
   });

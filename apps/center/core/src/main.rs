@@ -4,6 +4,7 @@ mod skill_ai;
 mod skills;
 mod team;
 mod term;
+mod translator;
 
 use auth::{Client, MaybeClient};
 use axum::{
@@ -237,13 +238,16 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/shutdown", post(shutdown_server))
         .route("/api/term", get(term::overview))
         .route("/api/term/models", get(term::models))
+        .route("/api/term/handoff", post(term::handoff))
+        .route("/api/term/projects/:id/reference", post(add_reference))
         .route("/api/skills", get(skills::list))
         .route("/api/skills/update", post(skills::update))
         .route("/api/skills/preview", get(skills::preview))
         .route("/api/skills/install", post(skills::install))
         .route("/api/skills/remove", post(skills::remove))
         .route("/api/skills/create", post(skills::create))
-        .route("/api/skills/translate", post(skill_ai::translate))
+        .route("/api/translator", get(translator::status).post(translator::install))
+        .route("/api/translator/files/:name", get(translator::file))
         .route("/api/skills/ai/questions", post(skill_ai::questions))
         .route("/api/skills/ai/draft", post(skill_ai::draft))
         .route("/api/term/projects", post(term::add_project))
@@ -594,6 +598,50 @@ async fn find_stored_path(state: &AppState, record: &TransferRecord) -> Option<P
     None
 }
 
+#[derive(Deserialize)]
+struct ReferenceInput {
+    transfer_id: String,
+}
+
+/// Nombre seguro para escribirlo en una terminal; `None` si no es una imagen.
+fn reference_name(id: &str, name: &str) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    if !["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&ext.as_str()) {
+        return None;
+    }
+    let stem: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(40).collect();
+    let id: String = id.chars().filter(char::is_ascii_alphanumeric).take(6).collect();
+    Some(format!("{stem}-{id}.{ext}"))
+}
+
+/// Copia una imagen recibida a `<proyecto>/.rodrios/referencias/` para que los agentes la lean.
+async fn add_reference(State(state): State<AppState>, client: Client, Path(id): Path<String>, Json(input): Json<ReferenceInput>) -> Response {
+    if let Some(r) = term::deny(&client) {
+        return r;
+    }
+    let record = state.inner.read().await.transfers.iter().find(|t| t.id == input.transfer_id).cloned();
+    let (Some(project), Some(record)) = (state.terminals.project(&id), record) else {
+        return api_error(StatusCode::NOT_FOUND, "Proyecto o imagen no encontrados");
+    };
+    let Some(name) = reference_name(&record.id, &record.name) else {
+        return api_error(StatusCode::BAD_REQUEST, "Solo se pueden añadir imágenes");
+    };
+    let Some(source) = find_stored_path(&state, &record).await else {
+        return api_error(StatusCode::NOT_FOUND, "El archivo ya no está");
+    };
+    let dir = PathBuf::from(&project.path).join(".rodrios").join("referencias");
+    let target = dir.join(&name);
+    let copied = async {
+        tokio::fs::create_dir_all(&dir).await?;
+        tokio::fs::copy(&source, &target).await
+    };
+    match copied.await {
+        Ok(_) => Json(serde_json::json!({ "path": target.to_string_lossy(), "name": name })).into_response(),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("No se pudo copiar: {e}")),
+    }
+}
+
 async fn serve_file(state: AppState, id: String, force_download: bool, req: Request) -> Response {
     let record = {
         let inner = state.inner.read().await;
@@ -733,6 +781,13 @@ pub fn now_ts() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reference_names_are_safe_images() {
+        assert_eq!(reference_name("ab12-cd34", "mi foto (1).PNG").as_deref(), Some("mi_foto__1_-ab12cd.png"));
+        assert_eq!(reference_name("x", "..\\..\\a.jpg").as_deref(), Some("______a-x.jpg"));
+        assert!(reference_name("x", "virus.exe").is_none() && reference_name("x", "sinpunto").is_none());
+    }
 
     #[test]
     fn sanitize_strips_paths_and_bad_chars() {

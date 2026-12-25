@@ -21,7 +21,7 @@
   }
 
   const request = () => ({ ai: $('creAi').value, model: $('creModel').value.trim(), idea: $('creIdea').value.trim() });
-  const fillModels = () => { $('creModels').innerHTML = (models[$('creAi').value] || []).map((m) => `<option value="${esc(m)}"></option>`).join(''); };
+  const fillModels = () => { $('creModels').innerHTML = (models[$('creAi').value] || []).map((m) => `<option value="${esc(m.id)}" label="${esc(m.name)}"></option>`).join(''); };
 
   async function run(waiting, fn) {
     const buttons = [$('creAsk'), $('creMake'), $('creSave')];

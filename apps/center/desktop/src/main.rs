@@ -30,6 +30,21 @@ fn service_url(id: &str) -> Option<&'static str> {
     }
 }
 
+/// IA que se pueden abrir en una ventana pequeña flotante.
+fn popup_target(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "claude" => Some(("Claude", "https://claude.ai/")),
+        "chatgpt" => Some(("ChatGPT", "https://chatgpt.com/")),
+        "gemini" => Some(("Gemini", "https://gemini.google.com/")),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize)]
+struct Popup {
+    popup: String,
+}
+
 /// Lo que pide la página: qué servicios están abiertos, cuál se ve y dónde.
 #[derive(Deserialize)]
 struct Layout {
@@ -100,10 +115,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut services: HashMap<String, WebView> = HashMap::new();
 
-    event_loop.run(move |event, _, flow| {
+    let main_id = window.id();
+    let mut popups: HashMap<String, (tao::window::Window, WebView)> = HashMap::new();
+
+    event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(body) => {
+                if let Ok(Popup { popup }) = serde_json::from_str::<Popup>(&body) {
+                    let Some((title, url)) = popup_target(&popup) else { return };
+                    if let Some((open, _)) = popups.get(&popup) {
+                        open.set_visible(true);
+                        open.set_focus();
+                        return;
+                    }
+                    let built = WindowBuilder::new()
+                        .with_title(title)
+                        .with_inner_size(WindowSize::new(440.0, 680.0))
+                        .with_always_on_top(true)
+                        .with_window_icon(Icon::from_rgba(ICON.to_vec(), 64, 64).ok())
+                        .build(target);
+                    let Ok(floating) = built else { return };
+                    // Se permiten ventanas nuevas: algunos inicios de sesión las necesitan.
+                    // Sin canal IPC: estas webs no pueden hablar con RodriOS.
+                    let view = WebViewBuilder::new_with_web_context(&mut context)
+                        .with_url(url)
+                        .with_new_window_req_handler(|_, _| NewWindowResponse::Allow)
+                        .build(&floating);
+                    match view {
+                        Ok(view) => {
+                            popups.insert(popup, (floating, view));
+                        }
+                        Err(e) => eprintln!("no se pudo abrir {popup}: {e}"),
+                    }
+                    return;
+                }
                 let Ok(layout) = serde_json::from_str::<Layout>(&body) else { return };
                 services.retain(|id, _| layout.open.contains(id));
                 let bounds = Rect {
@@ -136,7 +182,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = view.set_visible(visible);
                 }
             }
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != main_id => {
+                popups.retain(|_, (w, _)| w.id() != window_id);
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Resized(_), .. } if window_id == main_id => {
                 let _ = hub.set_bounds(fill(&window));
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
