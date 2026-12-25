@@ -139,7 +139,7 @@
     $('termTitle').textContent = project && agent ? `${agent.name} · ${project.path}` : 'Añade un proyecto para empezar';
     $('termClose').hidden = !session;
     $('termRemoveProject').hidden = !project;
-    $('termRemoveAgent').hidden = !agent || !!agent.member;
+    $('termRemoveAgent').hidden = !agent || !!agent.member || agent.id === 'shell';
     const pick = !session && !!project && !!agent?.models;
     $('termModel').hidden = !pick;
     // Solo al cambiar de agente, para no borrar lo que se está escribiendo.

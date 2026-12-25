@@ -29,6 +29,7 @@ use uuid::Uuid;
 use crate::{api_error, auth::Client, AppState};
 
 /// Salida que se conserva de cada terminal para repintarla al volver a abrirla.
+const SHELL_ID: &str = "shell";
 const SCROLLBACK_BYTES: usize = 256 * 1024;
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 
@@ -129,6 +130,13 @@ fn default_agents() -> Vec<Agent> {
         .collect()
 }
 
+/// PowerShell es fijo: siempre está y siempre va primero, aunque se haya quitado o editado.
+fn with_shell_first(mut agents: Vec<Agent>) -> Vec<Agent> {
+    agents.retain(|a| a.id != SHELL_ID);
+    agents.insert(0, default_agents().swap_remove(0));
+    agents
+}
+
 pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &PathBuf) -> Option<T> {
     let bytes = std::fs::read(path).ok()?;
     // El Bloc de notas puede guardar con BOM: ignorarlo.
@@ -160,7 +168,7 @@ impl Terminals {
         Self {
             agents_file,
             projects_file,
-            agents: Mutex::new(agents),
+            agents: Mutex::new(with_shell_first(agents)),
             projects: Mutex::new(projects),
             sessions: Mutex::new(HashMap::new()),
             tasks: Mutex::new(read_json(&base_dir.join("tasks.json")).unwrap_or_default()),
@@ -507,6 +515,9 @@ pub async fn remove_agent(State(state): State<AppState>, client: Client, Path(id
     if let Some(r) = deny(&client) {
         return r;
     }
+    if id == SHELL_ID {
+        return api_error(StatusCode::BAD_REQUEST, "PowerShell no se puede quitar");
+    }
     let t = &state.terminals;
     {
         let mut agents = lock(&t.agents);
@@ -670,6 +681,15 @@ mod tests {
         assert_eq!(claude.with_model("opus").unwrap().task_template().unwrap(), "claude --model 'opus' '{prompt}'");
         assert!(claude.with_model("x'; rm -r .").is_err());
         assert!(claude.with_model("--dangerously-skip-permissions").is_err());
+    }
+
+    #[test]
+    fn shell_is_restored_and_goes_first() {
+        let claude = default_agents().remove(1);
+        for saved in [vec![claude.clone()], vec![claude.clone(), default_agents().remove(0)]] {
+            let ids: Vec<String> = with_shell_first(saved).into_iter().map(|a| a.id).collect();
+            assert_eq!(ids, ["shell", "claude"]);
+        }
     }
 
     #[test]
