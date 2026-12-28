@@ -5,7 +5,7 @@
 //! escribe su informe `<id>-informe.md`, que además sirve para que los demás lo lean.
 
 use axum::{
-    extract::State,
+    extract::{Path as UrlPath, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
@@ -21,11 +21,11 @@ use crate::{
     api_error,
     auth::Client,
     now_ts,
-    term::{deny, lock, write_json, Agent, Project, Terminals},
+    term::{deny, lock, path_key, write_json, Agent, Project, Terminals},
     AppState,
 };
 
-const MAX_TASKS: usize = 100;
+const MAX_TASKS: usize = 500;
 const MAX_TEAM: usize = 8;
 const MAX_CHARS: usize = 4000;
 
@@ -46,6 +46,13 @@ pub struct Task {
     pub status: String,
     #[serde(default)]
     pub report: String,
+    /// Guardada en el historial de su proyecto: ya no se muestra entre las actuales.
+    #[serde(default)]
+    pub archived: bool,
+}
+
+fn progress_name(id: &str) -> String {
+    format!("{id}-avance.md")
 }
 
 #[derive(Serialize)]
@@ -54,6 +61,10 @@ struct TaskView {
     task: Task,
     /// Estado en vivo de su terminal mientras la tarea sigue en marcha.
     live: Option<&'static str>,
+    /// Notas que el agente va dejando mientras trabaja.
+    progress: String,
+    /// Misma clave que los atajos, para agrupar por carpeta.
+    key: String,
 }
 
 #[derive(Deserialize)]
@@ -92,7 +103,8 @@ fn instructions(goal: &str, me: &(Agent, String, String), team: &[(Agent, String
         text.push_str(&format!("- {}: {other_task}\n  Su informe aparecerá en .rodrios/tareas/{}\n", other.name, report_name(other_id)));
     }
     text.push_str(&format!(
-        "\n## Reglas\n- Haz solo tu tarea; no modifiques los archivos que correspondan a un compañero.\n- Si dependes de un compañero, lee su informe cuando exista.\n- Al terminar, y solo entonces, escribe un resumen breve (qué hiciste, qué archivos tocaste, qué falta) en .rodrios/tareas/{}\n",
+        "\n## Reglas\n- Al empezar, escribe una línea con tu plan en .rodrios/tareas/{}. Añade otra línea cuando leas el informe de un compañero (di cuál y qué usaste) o termines un paso.\n- Haz solo tu tarea; no modifiques los archivos que correspondan a un compañero.\n- Si dependes de un compañero, lee su informe cuando exista.\n- Al terminar, y solo entonces, escribe un resumen breve (qué hiciste, qué archivos tocaste, qué falta) en .rodrios/tareas/{}\n",
+        progress_name(id),
         report_name(id)
     ));
     text
@@ -135,7 +147,10 @@ fn refresh(t: &Terminals) -> Vec<TaskView> {
                     changed = true;
                 }
             }
-            TaskView { task: task.clone(), live }
+            let notes = std::fs::read_to_string(tasks_dir(&task.project_path).join(progress_name(&task.id))).unwrap_or_default();
+            // Lo último escrito es lo que interesa.
+            let skip = notes.chars().count().saturating_sub(MAX_CHARS);
+            TaskView { task: task.clone(), live, progress: notes.chars().skip(skip).collect(), key: path_key(&task.project_path) }
         })
         .collect();
     if changed {
@@ -216,6 +231,7 @@ pub async fn start(State(state): State<AppState>, client: Client, Json(input): J
             finished_at: None,
             status: "running".into(),
             report: String::new(),
+            archived: false,
         });
         let extra = tasks.len().saturating_sub(MAX_TASKS);
         tasks.drain(..extra);
@@ -242,15 +258,29 @@ fn write_files(project: &Project, goal: &str, team: &[(Agent, String, String)]) 
     Ok(())
 }
 
-/// Borra del panel las tareas ya terminadas (los archivos del proyecto se conservan).
-pub async fn clear(State(state): State<AppState>, client: Client) -> Response {
+/// Guarda en el historial las tareas terminadas: no se borran.
+pub async fn archive(State(state): State<AppState>, client: Client) -> Response {
     if let Some(r) = deny(&client) {
         return r;
     }
     let t = &state.terminals;
     refresh(t);
     let mut tasks = lock(&t.tasks);
-    tasks.retain(|x| x.status == "running");
+    for task in tasks.iter_mut().filter(|x| x.status != "running") {
+        task.archived = true;
+    }
+    write_json(&t.tasks_file, &*tasks);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Borra del historial una tarea concreta (los archivos del proyecto se conservan).
+pub async fn remove(State(state): State<AppState>, client: Client, UrlPath(id): UrlPath<String>) -> Response {
+    if let Some(r) = deny(&client) {
+        return r;
+    }
+    let t = &state.terminals;
+    let mut tasks = lock(&t.tasks);
+    tasks.retain(|x| x.id != id || x.status == "running");
     write_json(&t.tasks_file, &*tasks);
     StatusCode::NO_CONTENT.into_response()
 }
@@ -265,6 +295,6 @@ mod tests {
         let team = vec![(agent("claude"), "API".to_string(), "a1".to_string()), (agent("codex"), "UI".to_string(), "b2".to_string())];
         let text = instructions("Crear la app", &team[0], &team);
         assert!(text.contains("codex: UI") && !text.contains("claude: API"));
-        assert!(text.contains("a1-informe.md") && text.contains("b2-informe.md"));
+        assert!(text.contains("a1-informe.md") && text.contains("b2-informe.md") && text.contains("a1-avance.md"));
     }
 }

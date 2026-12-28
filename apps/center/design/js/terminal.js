@@ -10,8 +10,8 @@
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const LABEL = { working: 'Trabajando', waiting: 'Espera tu respuesta', idle: 'En reposo', done: 'Terminado', error: 'Terminó con error', off: 'Sin iniciar' };
-  const data = { agents: [], projects: [], sessions: [] };
-  let tasks = [], mode = 'terms', teamSig = '', boardSig = '', seenRunning = new Set();
+  const data = { agents: [], projects: [], sessions: [], saved: [] };
+  let tasks = [], mode = 'terms', teamSig = '', savedSig = '', seenRunning = new Set();
   const logoKey = (a) => (!a ? '' : a.id === 'shell' || !a.cmd ? 'shell' : a.cmd.split(/\s+/)[0]);
   // Los miembros de un equipo tienen id `<agente>~xxxxxxxx`: usan el logo de su IA.
   const baseOf = (id) => data.agents.find((a) => a.id === String(id).split('~')[0]);
@@ -65,7 +65,20 @@
     for (const [id, t] of terms) if (!data.sessions.some((s) => s.id === id)) drop(id, t);
     render();
     renderTeam();
-    renderBoard();
+    renderSaved();
+    publish();
+  }
+
+  const publish = () => document.dispatchEvent(new CustomEvent('rodrios:data', { detail: { ...data, tasks, projectId } }));
+
+  // Atajos a carpetas que se usaron antes y ahora no están abiertas.
+  function renderSaved() {
+    const closed = data.saved.filter((s) => !s.open && s.exists);
+    const sig = JSON.stringify(closed);
+    if (sig === savedSig) return;
+    savedSig = sig;
+    $('termSaved').hidden = !closed.length;
+    $('termSaved').innerHTML = `<option value="">Guardados (${closed.length})…</option>${closed.map((s) => `<option value="${esc(s.path)}">${esc(s.name)} — ${esc(s.path)}</option>`).join('')}`;
   }
 
   // ---------- Terminales ----------
@@ -188,9 +201,12 @@
     $('teamForm').hidden = mode !== 'team';
     $('boardView').hidden = mode !== 'panel';
     $('skillsView').hidden = mode !== 'skills';
+    $('filesView').hidden = mode !== 'files';
+    $('libraryView').hidden = mode !== 'library';
     $('termTop').hidden = mode === 'skills';
     document.dispatchEvent(new CustomEvent('rodrios:mode', { detail: { mode, projects: data.projects, projectId } }));
     showCurrent(mode === 'terms');
+    publish();
   }
 
   // Las filas se crean a mano y no se redibujan, para no borrar lo que se está escribiendo.
@@ -250,38 +266,7 @@
   $('teamRows').addEventListener('change', (e) => { if (e.target.matches('[data-ai]')) syncRow(e.target.closest('.team-card')); });
   $('teamRows').addEventListener('click', (e) => { if (e.target.closest('[data-drop]')) { e.target.closest('.team-card').remove(); syncAdd(); } });
 
-  function renderBoard() {
-    const sig = JSON.stringify([tasks, data.sessions, data.projects]);
-    if (sig === boardSig) return;
-    boardSig = sig;
-    const open = new Set([...document.querySelectorAll('#boardTasks details[open]')].map((d) => d.dataset.id));
-    const projectName = (id) => data.projects.find((p) => p.id === id)?.name || '—';
-    $('boardTasks').innerHTML = [...tasks].reverse().map((k) => {
-      const state = k.status === 'running' ? k.live || 'working' : { done: 'done', stopped: 'off', error: 'error' }[k.status];
-      const label = k.status === 'running' && k.live ? LABEL[k.live] : TASK_LABEL[k.status];
-      const when = k.finished_at ? `${clock(k.created_at)} → ${clock(k.finished_at)} (${lasted(k.finished_at - k.created_at)})` : `desde las ${clock(k.created_at)}`;
-      return `<article class="board-card">${logoOf(baseOf(k.agent_id), k.agent_name, 28)}
-        <div><p><strong>${esc(k.agent_name)}</strong> · ${esc(projectName(k.project_id))}${k.model ? ` · ${esc(k.model)}` : ''}</p>
-          <p class="board-task">${esc(k.task)}</p><p class="board-meta">Objetivo: ${esc(k.goal)} · ${when}</p>
-          ${k.report ? `<details data-id="${esc(k.id)}"${open.has(k.id) ? ' open' : ''}><summary>Ver informe</summary><pre>${esc(k.report)}</pre></details>` : ''}</div>
-        <span class="board-state">${dot(state)}${label}</span></article>`;
-    }).join('') || '<p class="board-none">Todavía no hay tareas. Créalas en la pestaña Equipo.</p>';
-    $('boardSessions').innerHTML = data.sessions.map((s) => {
-      const a = baseOf(s.agent_id);
-      return `<button type="button" class="board-card" data-jump="${esc(s.project_id)}|${esc(s.agent_id)}">${logoOf(a, '?', 28)}
-        <div><p><strong>${esc(s.name)}</strong> · ${esc(projectName(s.project_id))}${s.model ? ` · ${esc(s.model)}` : ''}</p><p class="board-meta">${esc(s.last_line)}</p></div>
-        <span class="board-state">${dot(s.status)}${LABEL[s.status]}</span></button>`;
-    }).join('') || '<p class="board-none">No hay terminales abiertas.</p>';
-  }
-
   $('termModes').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
-  $('boardSessions').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-jump]'); if (!b) return;
-    [projectId, agentId] = b.dataset.jump.split('|');
-    render(true);
-    setMode('terms');
-  });
-  $('boardClear').addEventListener('click', () => run(() => api('/api/term/team', 'DELETE')));
   $('teamForm').addEventListener('submit', (e) => {
     e.preventDefault();
     run(async () => {
@@ -315,6 +300,7 @@
     showError('');
     render(true);
     showCurrent(true);
+    if (p && (mode === 'files' || mode === 'library')) setMode(mode);
   });
 
   $('termStart').addEventListener('click', () => run(async () => {
@@ -354,8 +340,41 @@
     });
   });
 
-  // Para añadir imágenes de referencia desde references.js.
+  function select(project, agent) {
+    projectId = project; localStorage.setItem('rodrios_term_project', project);
+    if (agent) { agentId = agent; localStorage.setItem('rodrios_term_agent', agent); }
+    render(true);
+  }
+
+  // Abrir una carpeta guardada: vuelve a la lista y deja un PowerShell ya situado en ella.
+  async function openPath(path) {
+    showError('');
+    try {
+      const p = await api('/api/term/projects', 'POST', { path });
+      await refresh();
+      const current = data.sessions.find((s) => s.project_id === p.id);
+      select(p.id, current ? current.agent_id : 'shell');
+      setMode('terms');
+      if (!current) await api('/api/term/sessions', 'POST', { project_id: p.id, agent_id: 'shell', model: '' });
+      await refresh();
+      showCurrent(true);
+      toast(`Abierto: cd "${p.path}"`);
+    } catch (e) { showError(e.message); }
+  }
+  $('termSaved').addEventListener('change', (e) => { const path = e.target.value; e.target.value = ''; if (path) openPath(path); });
+
+  // Para references.js y panel.js.
   window.rodriosTerm = {
+    openPath,
+    run: (url, method, body) => run(() => api(url, method, body)),
+    jump: (project, agent) => { select(project, agent); setMode('terms'); },
+    copy: (text) => navigator.clipboard.writeText(text).then(() => toast(`Copiado: ${text}`), () => showError('No se pudo copiar')),
+    toast,
+    openFile: async (path, file) => {
+      await run(async () => select((await api('/api/term/projects', 'POST', { path })).id));
+      setMode('files');
+      document.dispatchEvent(new CustomEvent('rodrios:open-file', { detail: file }));
+    },
     project: () => data.projects.find((p) => p.id === projectId),
     // Escribe en la terminal visible, sin pulsar Intro.
     type: (text) => {

@@ -20,16 +20,40 @@ Centro personal que corre en tu PC. Permite compartir texto y archivos con tus m
 - La lista de modelos muestra nombre y versión (la de Claude es fija dentro del programa; la de Codex se lee de tu instalación).
 - Imágenes de referencia: copia al proyecto (`.rodrios/referencias/`) una imagen recibida, o pégala con Ctrl+V sobre la terminal; se escribe su ruta para que el agente la lea.
 - Modo "Equipo": define un objetivo común y coordina hasta 8 agentes con rol y tarea propios (de una misma IA o de varias).
-- Panel con estado de cada tarea e informes. El estado "espera tu respuesta" se infiere del texto de la terminal y puede no ser exacto.
+- El estado "espera tu respuesta" se infiere del texto de la terminal y puede no ser exacto.
 
 ![Equipo: una tarjeta por agente con su rol y tarea](docs/img/equipo.jpg)
+
+### Panel y atajos por proyecto
+- Las tareas se separan en pestañas por carpeta, con porcentaje de avance, tres pasos por agente (recibió la tarea, anotó su avance, entregó el informe) e informes con formato.
+- "Guardar terminadas en el historial" las aparta sin borrarlas.
+- Las rutas usadas se recuerdan: desde el Panel o desde "Guardados" se reabre un proyecto cerrado con PowerShell ya situado en su carpeta.
+
+![Panel: avance de cada tarea, separado por proyecto](docs/img/panel.jpg)
+
+### Archivos
+- Visor de solo lectura al estilo de un editor: árbol desplegable, pestañas y hasta tres columnas.
+- Colores por lenguaje (coloreado propio y sencillo), salto a funciones o títulos y cambios respecto al último commit.
+
+![Archivos: dos archivos en columnas](docs/img/archivos.jpg)
+
+### Biblioteca
+- Lista tus skills (creadas, importadas, del catálogo y otras) y los servidores MCP configurados (solo nombre y programa o dominio).
+- Cada skill muestra cómo llamarla: `/nombre` en Claude Code, `$nombre` en Codex y `@nombre` en OpenCode.
+- Importa skills desde un archivo `.md` o una carpeta de tu PC, con revisión previa y sin sobrescribir.
 
 ### Skills
 - Catálogo basado en [anthropics/skills](https://github.com/anthropics/skills) y [openai/plugins](https://github.com/openai/plugins). La descarga es manual.
 - Permite revisar, leer en español (traducción automática hecha en tu PC con el motor y el modelo de Mozilla; se descargan una vez, 41,6 MB), instalar y quitar skills.
 - Interruptores para ver las skills de Claude Code, Codex u OpenCode (OpenCode usa los dos formatos).
 - Búsqueda local en el catálogo, con palabras en español, filtros por necesidad y resultados ordenados.
-- Creador de skills propias: describes la idea, la IA (Claude o Codex) hace preguntas, genera un borrador y puedes corregirlo antes de guardarlo.
+- Creador de skills propias, con cuatro caminos y un borrador que revisas antes de guardar:
+  - Plantilla sin IA (no gasta nada).
+  - IA en la web: copias la instrucción, la pegas en Claude, ChatGPT o Gemini y traes la respuesta. Aplican los límites de tu cuenta.
+  - OpenCode con modelos gratuitos. Tienen un límite de uso y la lista cambia con el tiempo.
+  - Claude Code o Codex (consume tu cuota).
+
+![Crear skill: cuatro formas de armarla](docs/img/crear-skill.jpg)
 
 ![Skills: búsqueda, filtros por IA y catálogo](docs/img/skills.jpg)
 

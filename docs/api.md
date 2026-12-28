@@ -41,6 +41,14 @@ Generado a partir de `apps/center/core/src/main.rs`. Las peticiones que no son d
 | `/api/term/agents` | POST |
 | `/api/term/agents/:id` | DELETE |
 | `/api/term/sessions` | POST |
-| `/api/term/team` | GET POST DELETE |
+| `/api/term/team` | GET, POST, DELETE |
+| `/api/term/team/:id` | DELETE |
+| `/api/term/saved` | DELETE |
+| `/api/files/:id` | GET |
+| `/api/files/:id/image` | GET |
+| `/api/files/:id/status` | GET |
+| `/api/library` | GET |
+| `/api/skills/import` | POST |
+| `/api/skills/ai/free-models` | GET |
 | `/api/term/sessions/:id` | DELETE |
 | `/api/term/sessions/:id/ws` | GET |

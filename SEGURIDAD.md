@@ -9,7 +9,9 @@ RodriOS puede abrir terminales en tu PC. Trátalo como un programa con acceso co
 - El PIN cambia en cada arranque y los intentos fallidos se limitan.
 - Los archivos recibidos que podrían ejecutar código en el navegador se abren aislados.
 - Skills: fuentes fijas, nada se ejecuta al descargar ni al instalar, no se sobrescriben las tuyas y las creadas aquí no pueden llevar comandos de ejecución automática.
-- Las consultas de IA se hacen en una carpeta vacía: Claude sin herramientas; Codex en modo de solo lectura.
+- Las consultas de IA se hacen en una carpeta vacía: Claude sin herramientas; Codex en modo de solo lectura; OpenCode con todos los permisos denegados y solo con modelos gratuitos.
+- Importar una skill primero la revisa sin escribir nada; al confirmar no sobrescribe otra, rechaza rutas que salgan de su carpeta y limita el tamaño (200 archivos, 5 MB).
+- El visor de archivos es de solo lectura y no sale de la carpeta del proyecto. La lista de MCP nunca muestra argumentos, variables ni cabeceras.
 - Las ventanas de IA en la web abren direcciones fijas y no reciben ningún puente hacia RodriOS.
 - El paso de un comando de PowerShell a la pestaña de un agente exige una clave propia de esa terminal y solo admite formas conocidas de abrir un chat.
 - La traducción se hace en el propio PC y el texto no se envía a ningún sitio. El motor y el modelo se descargan de direcciones fijas de Mozilla y solo se instalan si su huella SHA-256 coincide.
@@ -23,6 +25,7 @@ RodriOS puede abrir terminales en tu PC. Trátalo como un programa con acceso co
 
 ## Datos que salen de tu PC
 - Al usar las funciones de IA, tu idea, tus respuestas o el texto de la skill se envían a Anthropic u OpenAI con tu cuenta.
+- Con OpenCode se envían a OpenCode y al proveedor del modelo gratuito elegido. Algunos modelos gratuitos guardan esos datos o los usan para entrenar ([detalle](https://opencode.ai/docs/zen/)): no escribas datos personales ni claves.
 - Al descargar el catálogo se contacta con GitHub.
 - Los chats cargan las webs de WhatsApp y Telegram.
 - Los botones de IA en la web cargan las páginas de Anthropic, OpenAI y Google.

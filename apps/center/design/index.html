@@ -6,7 +6,7 @@
   <title>RodriOS Center</title>
   <meta name="description" content="RodriOS Center: compartir por Wi-Fi y terminales de agentes en tu PC." />
   <link rel="stylesheet" href="./vendor/xterm.css" />
-  <link rel="stylesheet" href="./css/main.css" />
+  <link rel="stylesheet" href="./css/main.css?v=12" />
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -308,9 +308,12 @@
             <button type="button" data-mode="team">Equipo</button>
             <button type="button" data-mode="panel">Panel</button>
             <button type="button" data-mode="skills">Skills</button>
+            <button type="button" data-mode="files">Archivos</button>
+            <button type="button" data-mode="library">Biblioteca</button>
           </div>
           <div class="term-top" id="termTop">
             <div class="term-projects" id="termProjects"></div>
+            <select id="termSaved" class="term-saved" aria-label="Abrir un proyecto guardado" hidden></select>
             <form class="term-form" id="termProjectForm" novalidate>
               <input id="termPath" placeholder="Ruta de la carpeta, ej: C:\RodriOS" aria-label="Ruta del proyecto" required />
               <button class="btn btn-secondary btn-small" type="submit">Añadir proyecto</button>
@@ -319,6 +322,19 @@
           <p class="term-error" id="termError" role="alert" hidden></p>
           <form class="team" id="teamForm" hidden>
             <p class="team-help">Elige la IA, crea los agentes que necesites y da a cada uno su tarea. Trabajan a la vez en el proyecto elegido arriba, cada uno en su terminal, y al terminar dejan un informe que los demás pueden leer. Cada agente consume tu cuota por separado.</p>
+            <details class="skill-create">
+              <summary>Guía: ¿cómo sé que están trabajando en equipo?</summary>
+              <div class="team-guide">
+                <p>Los agentes <strong>no chatean entre sí</strong>. Se coordinan con archivos en <code>.rodrios/tareas/</code> de tu proyecto:</p>
+                <ol>
+                  <li><strong>Instrucciones:</strong> cada uno recibe el objetivo común, su tarea y la de sus compañeros.</li>
+                  <li><strong>Avance:</strong> se le pide anotar su plan, sus pasos y qué informe de un compañero leyó.</li>
+                  <li><strong>Informe:</strong> al terminar resume qué hizo. Los demás pueden leerlo.</li>
+                </ol>
+                <p>Dónde mirarlo: en <strong>Panel</strong> ves quién está en marcha y sus marcas ✓, y en <strong>Archivos</strong> lo que van cambiando. Si un agente pide permiso, ábrelo en <strong>Terminales</strong> y respóndele.</p>
+                <p>Límites: todos arrancan a la vez, así que uno que dependa de otro quizá no espere su informe. Las notas dependen de que el agente obedezca. Si el orden importa, lanza primero una tarea y, cuando termine, la siguiente.</p>
+              </div>
+            </details>
             <label for="teamAi">IA del equipo</label>
             <select id="teamAi"></select>
             <label for="teamGoal">Objetivo común</label>
@@ -330,26 +346,63 @@
             <button class="btn btn-primary" type="submit">Poner al equipo a trabajar</button>
           </form>
           <div class="board" id="boardView" hidden>
-            <div class="board-head"><h3>Tareas</h3><button type="button" class="btn btn-ghost btn-small" id="boardClear">Limpiar terminadas</button></div>
+            <div class="board-tabs" id="boardTabs" role="tablist" aria-label="Proyectos"></div>
+            <div id="boardShortcut"></div>
+            <div class="board-head"><h3>Tareas</h3><button type="button" class="btn btn-ghost btn-small" id="boardClear" hidden>Guardar terminadas en el historial</button></div>
             <div id="boardTasks"></div>
             <div class="board-head"><h3>Terminales abiertas</h3></div>
             <div id="boardSessions"></div>
           </div>
           <div class="skills" id="skillsView" hidden>
             <p class="team-help">Una skill son instrucciones (a veces con scripts) que el agente obedece. Aquí solo aparecen las de repositorios oficiales; revisa el contenido antes de instalar. Descargar el catálogo no ejecuta nada.</p>
-            <details class="skill-create" id="skillCreate">
-              <summary>Crear mi propia skill con ayuda de la IA</summary>
-              <p class="team-help">1. Cuenta tu idea. 2. Responde las preguntas de la IA. 3. Revisa y corrige el borrador antes de guardarlo. Cada consulta gasta tu cuota.</p>
-              <div class="skill-tools">
-                <label>IA <select id="creAi"><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
-                <input id="creModel" list="creModels" placeholder="Modelo: el predeterminado" aria-label="Modelo" />
-                <datalist id="creModels"></datalist>
+            <details class="skill-create creator" id="skillCreate" open>
+              <summary>✨ Crear mi propia skill</summary>
+              <p class="creator-title">1. ¿Cómo quieres armarla?</p>
+              <div class="ways" id="creWays" role="radiogroup" aria-label="Forma de crear la skill">
+                <button type="button" role="radio" data-way="form"><b>📝 Rellenar una plantilla</b><span>Sin IA. Contestas 5 casillas.</span><em class="free">No gasta nada</em></button>
+                <button type="button" role="radio" data-way="web"><b>🌐 Con una IA en la web</b><span>Copias una instrucción, la pegas en Claude, ChatGPT o Gemini y traes la respuesta.</span><em class="free">Plan gratuito de la web</em></button>
+                <button type="button" role="radio" data-way="opencode"><b>🆓 Con OpenCode</b><span>Te hace preguntas y redacta aquí mismo, con un modelo gratuito.</span><em class="free">Sin coste, con límite diario</em></button>
+                <button type="button" role="radio" data-way="paid"><b>💳 Con Claude o Codex</b><span>Igual, pero con tu cuenta de Claude Code o Codex.</span><em>Gasta tu cuota</em></button>
               </div>
-              <textarea id="creIdea" rows="3" maxlength="2000" placeholder="Ej: quiero que revise mis textos y corrija la ortografía sin cambiar mi estilo"></textarea>
-              <button class="btn btn-secondary btn-small" type="button" id="creAsk">Hacerme preguntas</button>
-              <div id="creQuestions"></div>
-              <button class="btn btn-secondary btn-small" type="button" id="creMake" hidden>Crear borrador</button>
+
+              <div data-pane="form" hidden>
+                <p class="creator-title">2. Cuéntalo con tus palabras</p>
+                <label for="tplWhat">¿Qué debe hacer?</label><input id="tplWhat" maxlength="300" placeholder="Ej: revisar la ortografía de mis textos" />
+                <label for="tplWhen">¿Cuándo usarla?</label><input id="tplWhen" maxlength="300" placeholder="Ej: cuando te pida revisar un documento" />
+                <label for="tplSteps">Pasos (uno por línea)</label><textarea id="tplSteps" rows="4" maxlength="8000" placeholder="Leer el texto completo&#10;Corregir sin cambiar el estilo"></textarea>
+                <label for="tplResult">¿Cómo quieres el resultado? (opcional)</label><input id="tplResult" maxlength="500" placeholder="Ej: lista de cambios y texto corregido" />
+                <label for="tplAvoid">¿Qué NO debe hacer? (opcional, uno por línea)</label><textarea id="tplAvoid" rows="2" maxlength="4000" placeholder="No reescribir frases enteras"></textarea>
+                <button class="btn btn-primary btn-small" type="button" id="tplMake">Armar borrador</button>
+              </div>
+
+              <div data-pane="web" hidden>
+                <p class="creator-title">2. Pide el borrador en la web</p>
+                <label for="webIdea">Tu idea</label><textarea id="webIdea" rows="3" maxlength="2000" placeholder="Ej: quiero que revise mis textos y corrija la ortografía sin cambiar mi estilo"></textarea>
+                <div class="skill-tools"><button class="btn btn-secondary btn-small" type="button" id="webCopy">Copiar instrucción</button>
+                  <button class="btn btn-ghost btn-small" type="button" data-web="claude">Abrir Claude</button>
+                  <button class="btn btn-ghost btn-small" type="button" data-web="chatgpt">Abrir ChatGPT</button>
+                  <button class="btn btn-ghost btn-small" type="button" data-web="gemini">Abrir Gemini</button></div>
+                <label for="webReply">Pega aquí la respuesta</label><textarea id="webReply" rows="5" maxlength="40000"></textarea>
+                <button class="btn btn-primary btn-small" type="button" id="webUse">Usar la respuesta</button>
+              </div>
+
+              <div data-pane="ai" hidden>
+                <p class="creator-title">2. Responde las preguntas de la IA</p>
+                <div class="skill-tools">
+                  <label id="creAiLabel">IA <select id="creAi"><option value="claude">Claude</option><option value="codex">Codex</option><option value="opencode" hidden>OpenCode</option></select></label>
+                  <input id="creModel" list="creModels" placeholder="Modelo: el predeterminado" aria-label="Modelo" />
+                  <datalist id="creModels"></datalist>
+                  <select id="creFree" aria-label="Modelo gratuito" hidden></select>
+                </div>
+                <p class="team-help" id="creNote"></p>
+                <textarea id="creIdea" rows="3" maxlength="2000" placeholder="Ej: quiero que revise mis textos y corrija la ortografía sin cambiar mi estilo" aria-label="Tu idea"></textarea>
+                <button class="btn btn-secondary btn-small" type="button" id="creAsk">Hacerme preguntas</button>
+                <div id="creQuestions"></div>
+                <button class="btn btn-primary btn-small" type="button" id="creMake" hidden>Crear borrador</button>
+              </div>
+
               <div id="creDraft" hidden>
+                <p class="creator-title">3. Revisa, corrige y guarda</p>
                 <label for="creName">Nombre (minúsculas y guiones)</label>
                 <input id="creName" maxlength="64" />
                 <label for="creDesc">Descripción: qué hace y cuándo usarla</label>
@@ -357,9 +410,10 @@
                 <label for="creBody">Instrucciones</label>
                 <textarea id="creBody" rows="12" maxlength="40000"></textarea>
                 <p class="skill-warn" id="creWarn" hidden></p>
+                <p class="team-help">Se guarda según "Instalar para" y "En", justo debajo.</p>
                 <button class="btn btn-primary" type="button" id="creSave">Guardar skill</button>
               </div>
-              <p class="team-help" id="creStatus" role="status"></p>
+              <p class="creator-status" id="creStatus" role="status"></p>
             </details>
             <div class="skill-sources" id="skillSources"></div>
             <div class="skill-tools">
@@ -374,6 +428,43 @@
             <div id="skillInstalled"></div>
             <div class="board-head"><h3 id="skillCount">Catálogo</h3></div>
             <div id="skillList"></div>
+          </div>
+          <div class="files" id="filesView" hidden>
+            <aside class="files-side">
+              <div class="board-head"><h3 id="filesBranch">Cambios</h3><button type="button" class="btn btn-ghost btn-small" id="filesRefresh">Actualizar</button></div>
+              <div class="files-list files-changes" id="filesChanges"></div>
+              <div class="board-head"><h3>Carpeta</h3></div>
+              <div class="files-list" id="filesTree"></div>
+            </aside>
+            <div class="files-editors" id="filesEditors"></div>
+          </div>
+          <div class="skills" id="libraryView" hidden>
+            <p class="team-help">Lo que tienen disponible tus agentes en este PC y en el proyecto elegido arriba. Los MCP se muestran según sus archivos de configuración; para añadirlos se usa cada herramienta.</p>
+            <details class="skill-create">
+              <summary>💬 ¿Cómo las llamo desde la terminal?</summary>
+              <div class="howto">
+                <div><strong>Claude Code</strong><p>Abre <code>claude</code> y escribe <code>/nombre-de-la-skill</code>. Con <code>/skills</code> ves la lista y con <code>/mcp</code> los servidores.</p></div>
+                <div><strong>Codex</strong><p>Abre <code>codex</code> y escribe <code>$nombre-de-la-skill</code>. Con <code>/skills</code> ves la lista y con <code>/mcp</code> los servidores.</p></div>
+                <div><strong>OpenCode</strong><p>Abre <code>opencode</code> y menciona <code>@nombre-de-la-skill</code> en tu mensaje. En PowerShell, <code>opencode mcp list</code> lista los servidores.</p></div>
+              </div>
+              <p class="team-help">Cada skill tiene debajo sus botones: un clic copia el comando. Después de instalar o importar una, cierra y vuelve a abrir el agente.</p>
+            </details>
+            <details class="skill-create">
+              <summary>📥 Importar una skill desde mi PC</summary>
+              <p class="team-help">Un archivo <code>.md</code> o una carpeta que tenga <code>SKILL.md</code>. Primero se revisa y solo se guarda si tú confirmas. Importa solo lo que venga de alguien de confianza: el agente obedece lo que dice.</p>
+              <div class="skill-tools">
+                <button type="button" class="btn btn-secondary btn-small" data-pick="impFile">Elegir archivo .md</button>
+                <button type="button" class="btn btn-secondary btn-small" data-pick="impFolder">Elegir carpeta</button>
+                <label>Instalar para <select id="impTarget"><option value="claude">Claude Code y OpenCode</option><option value="codex">Codex y OpenCode</option></select></label>
+                <label>En <select id="impScope"></select></label>
+              </div>
+              <input type="file" id="impFile" accept=".md" hidden />
+              <input type="file" id="impFolder" webkitdirectory hidden />
+              <div id="impPreview"></div>
+              <p class="team-help" id="impStatus" role="status"></p>
+            </details>
+            <p class="term-error" id="libraryError" role="alert" hidden></p>
+            <div id="libraryList"></div>
           </div>
           <div class="term-grid" id="termGrid">
             <aside class="term-side">
@@ -423,19 +514,23 @@
     </div>
   </div>
 
-  <script src="./js/logos.js" defer></script>
-  <script src="./js/ui.js" defer></script>
-  <script src="./js/ai-web.js" defer></script>
-  <script src="./js/main.js" defer></script>
+  <script src="./js/logos.js?v=12" defer></script>
+  <script src="./js/ui.js?v=12" defer></script>
+  <script src="./js/ai-web.js?v=12" defer></script>
+  <script src="./js/main.js?v=12" defer></script>
   <script src="./vendor/xterm.js" defer></script>
   <script src="./vendor/addon-fit.js" defer></script>
-  <script src="./js/terminal.js" defer></script>
-  <script src="./js/references.js" defer></script>
-  <script src="./js/chatapps.js" defer></script>
-  <script src="./js/skill-find.js" defer></script>
-  <script src="./js/translate-md.js" defer></script>
-  <script src="./js/skills.js" defer></script>
-  <script src="./js/skill-creator.js" defer></script>
+  <script src="./js/terminal.js?v=12" defer></script>
+  <script src="./js/references.js?v=12" defer></script>
+  <script src="./js/panel.js?v=12" defer></script>
+  <script src="./js/highlight.js?v=12" defer></script>
+  <script src="./js/files.js?v=12" defer></script>
+  <script src="./js/library.js?v=12" defer></script>
+  <script src="./js/chatapps.js?v=12" defer></script>
+  <script src="./js/skill-find.js?v=12" defer></script>
+  <script src="./js/translate-md.js?v=12" defer></script>
+  <script src="./js/skills.js?v=12" defer></script>
+  <script src="./js/skill-creator.js?v=12" defer></script>
   <!-- Visor de transferencias -->
   <div class="xv" id="viewer" aria-hidden="true">
     <div class="xv-sheet" role="dialog" aria-modal="true" aria-labelledby="vTitle">

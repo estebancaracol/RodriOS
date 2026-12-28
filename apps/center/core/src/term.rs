@@ -90,6 +90,26 @@ pub struct Project {
     pub path: String,
 }
 
+/// Ruta que se recuerda aunque el proyecto ya no esté abierto: sirve de atajo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Saved {
+    pub name: String,
+    pub path: String,
+}
+
+/// Para comparar rutas de Windows: sin distinguir mayúsculas, barras ni la barra final.
+pub(crate) fn path_key(path: &str) -> String {
+    path.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+fn remember(saved: &mut Vec<Saved>, name: &str, path: &str) -> bool {
+    if saved.iter().any(|s| path_key(&s.path) == path_key(path)) {
+        return false;
+    }
+    saved.push(Saved { name: name.to_string(), path: path.to_string() });
+    true
+}
+
 struct Output {
     buffer: VecDeque<u8>,
     tx: Option<broadcast::Sender<Vec<u8>>>,
@@ -128,6 +148,8 @@ pub struct Terminals {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     pub(crate) tasks: Mutex<Vec<crate::team::Task>>,
     pub(crate) tasks_file: PathBuf,
+    saved: Mutex<Vec<Saved>>,
+    saved_file: PathBuf,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -175,15 +197,28 @@ impl Terminals {
             }
             d
         });
-        let projects = read_json(&projects_file).unwrap_or_default();
+        let projects: Vec<Project> = read_json(&projects_file).unwrap_or_default();
+        let tasks: Vec<crate::team::Task> = read_json(&base_dir.join("tasks.json")).unwrap_or_default();
+        let saved_file = base_dir.join("saved.json");
+        let mut saved: Vec<Saved> = read_json(&saved_file).unwrap_or_default();
+        // Recoger las rutas que ya se conocían antes de que existieran los atajos.
+        for p in &projects {
+            remember(&mut saved, &p.name, &p.path);
+        }
+        for t in &tasks {
+            let name = std::path::Path::new(&t.project_path).file_name().map(|n| n.to_string_lossy().into_owned());
+            remember(&mut saved, name.as_deref().unwrap_or(&t.project_path), &t.project_path);
+        }
         Self {
+            saved: Mutex::new(saved),
+            saved_file,
             handoff: Mutex::new(None),
             agents_file,
             projects_file,
             agents: Mutex::new(with_shell_first(agents)),
             projects: Mutex::new(projects),
             sessions: Mutex::new(HashMap::new()),
-            tasks: Mutex::new(read_json(&base_dir.join("tasks.json")).unwrap_or_default()),
+            tasks: Mutex::new(tasks),
             tasks_file: base_dir.join("tasks.json"),
         }
     }
@@ -441,7 +476,7 @@ fn without_queries(data: &[u8]) -> Vec<u8> {
 }
 
 /// Quita secuencias ANSI (colores, movimientos de cursor) para poder leer el texto.
-fn strip_ansi(input: &str) -> String {
+pub(crate) fn strip_ansi(input: &str) -> String {
     let mut out = String::new();
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
@@ -559,7 +594,15 @@ pub async fn overview(State(state): State<AppState>, client: Client) -> Response
         .collect();
     let projects = lock(&t.projects).clone();
     let handoff = lock(&t.handoff).clone();
-    Json(serde_json::json!({ "agents": agents, "projects": projects, "sessions": sessions, "handoff": handoff })).into_response()
+    let saved: Vec<_> = lock(&t.saved)
+        .iter()
+        .map(|s| {
+            let open = projects.iter().find(|p| path_key(&p.path) == path_key(&s.path)).map(|p| &p.id);
+            serde_json::json!({ "name": s.name, "path": s.path, "key": path_key(&s.path), "open": open,
+                "exists": std::path::Path::new(&s.path).is_dir() })
+        })
+        .collect();
+    Json(serde_json::json!({ "agents": agents, "projects": projects, "sessions": sessions, "handoff": handoff, "saved": saved })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -583,9 +626,19 @@ pub async fn add_project(State(state): State<AppState>, client: Client, Json(inp
         "" => dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone()),
         n => n.chars().take(40).collect(),
     };
-    let project = Project { id: Uuid::new_v4().to_string(), name, path };
     let t = &state.terminals;
+    {
+        let mut saved = lock(&t.saved);
+        if remember(&mut saved, &name, &path) {
+            write_json(&t.saved_file, &*saved);
+        }
+    }
     let mut projects = lock(&t.projects);
+    // La misma carpeta no se abre dos veces.
+    if let Some(p) = projects.iter().find(|p| path_key(&p.path) == path_key(&path)) {
+        return Json(p.clone()).into_response();
+    }
+    let project = Project { id: Uuid::new_v4().to_string(), name, path };
     projects.push(project.clone());
     write_json(&t.projects_file, &*projects);
     (StatusCode::CREATED, Json(project)).into_response()
@@ -602,6 +655,32 @@ pub async fn remove_project(State(state): State<AppState>, client: Client, Path(
         write_json(&t.projects_file, &*projects);
     }
     t.kill_where(|s| s.project_id == id);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+pub struct ForgetInput {
+    path: String,
+}
+
+/// Olvida un atajo y el historial de tareas de esa carpeta. No toca los archivos.
+pub async fn forget_saved(State(state): State<AppState>, client: Client, Json(input): Json<ForgetInput>) -> Response {
+    if let Some(r) = deny(&client) {
+        return r;
+    }
+    let t = &state.terminals;
+    let key = path_key(&input.path);
+    if lock(&t.projects).iter().any(|p| path_key(&p.path) == key) {
+        return api_error(StatusCode::CONFLICT, "El proyecto está abierto: quítalo primero");
+    }
+    {
+        let mut tasks = lock(&t.tasks);
+        tasks.retain(|x| path_key(&x.project_path) != key);
+        write_json(&t.tasks_file, &*tasks);
+    }
+    let mut saved = lock(&t.saved);
+    saved.retain(|s| path_key(&s.path) != key);
+    write_json(&t.saved_file, &*saved);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -827,6 +906,14 @@ mod tests {
             let ids: Vec<String> = with_shell_first(saved).into_iter().map(|a| a.id).collect();
             assert_eq!(ids, ["shell", "claude"]);
         }
+    }
+
+    #[test]
+    fn same_folder_is_saved_once() {
+        let mut saved = Vec::new();
+        assert!(remember(&mut saved, "a", "C:\\Demo\\App"));
+        assert!(!remember(&mut saved, "b", "c:/demo/app/"));
+        assert_eq!(saved.len(), 1);
     }
 
     #[test]

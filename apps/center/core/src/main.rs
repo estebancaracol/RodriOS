@@ -1,5 +1,7 @@
 mod auth;
 mod events;
+mod files;
+mod library;
 mod skill_ai;
 mod skills;
 mod team;
@@ -36,6 +38,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 /// Puerto por defecto. Se puede cambiar con la variable de entorno `RODRIOS_PORT`.
+/// (8787 lo usa otra app del equipo: media_manager_app).
 const DEFAULT_PORT: u16 = 8790;
 static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
@@ -240,12 +243,18 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/term/models", get(term::models))
         .route("/api/term/handoff", post(term::handoff))
         .route("/api/term/projects/:id/reference", post(add_reference))
+        .route("/api/files/:id", get(files::read))
+        .route("/api/files/:id/image", get(files::image))
+        .route("/api/files/:id/status", get(files::status))
+        .route("/api/library", get(library::list))
         .route("/api/skills", get(skills::list))
         .route("/api/skills/update", post(skills::update))
         .route("/api/skills/preview", get(skills::preview))
         .route("/api/skills/install", post(skills::install))
         .route("/api/skills/remove", post(skills::remove))
         .route("/api/skills/create", post(skills::create))
+        .route("/api/skills/import", post(skills::import))
+        .route("/api/skills/ai/free-models", get(skill_ai::free_models))
         .route("/api/translator", get(translator::status).post(translator::install))
         .route("/api/translator/files/:name", get(translator::file))
         .route("/api/skills/ai/questions", post(skill_ai::questions))
@@ -255,10 +264,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/term/agents", post(term::add_agent))
         .route("/api/term/agents/:id", delete(term::remove_agent))
         .route("/api/term/sessions", post(term::open))
-        .route("/api/term/team", get(team::list).post(team::start).delete(team::clear))
+        .route("/api/term/team", get(team::list).post(team::start).delete(team::archive))
+        .route("/api/term/team/:id", delete(team::remove))
+        .route("/api/term/saved", delete(term::forget_saved))
         .route("/api/term/sessions/:id", delete(term::close))
         .route("/api/term/sessions/:id/ws", get(term::socket))
         .nest_service("/app", tower_http::services::ServeDir::new(design_dir))
+        // Que la ventana pregunte siempre si algo cambió, en vez de usar una copia vieja.
+        .layer(axum::middleware::map_response(no_cache))
         .layer(axum::middleware::from_fn(auth::require_csrf_header))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES as usize + 1024 * 1024))
         .with_state(state);
@@ -698,6 +711,11 @@ fn safe_inline(content_type: &str) -> bool {
         || ct.starts_with("video/")
         || ct.starts_with("audio/")
         || (ct.starts_with("image/") && !ct.contains("svg"))
+}
+
+async fn no_cache(mut res: Response) -> Response {
+    res.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-cache"));
+    res
 }
 
 async fn index_page() -> Html<&'static str> {

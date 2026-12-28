@@ -5,7 +5,7 @@
 //! nunca envía rutas y solo se pueden quitar las skills que instaló RodriOS.
 
 use axum::{
-    extract::{Query, State},
+    extract::{Multipart, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
@@ -180,6 +180,16 @@ fn read_meta(dir: &Path) -> (String, String) {
     frontmatter(&std::fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default())
 }
 
+/// "propia" (creada aquí), "importada" (traída de un archivo), "catalogo" o "externa".
+fn origin(dir: &Path) -> &'static str {
+    match read_json::<serde_json::Value>(&dir.join(MARKER)) {
+        Some(m) if m["key"] == "propia" => "propia",
+        Some(m) if m["key"] == "importada" => "importada",
+        Some(_) => "catalogo",
+        None => "externa",
+    }
+}
+
 /// Carpeta de skills de cada herramienta. OpenCode lee las dos.
 fn target_dir(state: &AppState, target: &str, project_id: &str) -> Option<PathBuf> {
     let folder = match target {
@@ -328,7 +338,7 @@ pub async fn list(State(state): State<AppState>, client: Client, Query(q): Query
                     continue;
                 }
                 installed.push(serde_json::json!({ "folder": folder, "target": target, "project_id": project,
-                    "description": read_meta(&path).1, "managed": path.join(MARKER).is_file(), "path": path.to_string_lossy() }));
+                    "description": read_meta(&path).1, "managed": path.join(MARKER).is_file(), "origin": origin(&path), "path": path.to_string_lossy() }));
             }
         }
     }
@@ -501,9 +511,147 @@ pub async fn remove(State(state): State<AppState>, client: Client, Json(input): 
     }
 }
 
+const IMPORT_FILES: usize = 200;
+const IMPORT_BYTES: usize = 5 * 1024 * 1024;
+
+/// Una ruta dentro de la skill que no pueda salirse de su carpeta.
+fn safe_relative(path: &str) -> bool {
+    path.len() <= 200
+        && path.split('/').all(|p| {
+            !p.is_empty() && p != "." && p != ".." && !p.ends_with(['.', ' ']) && !p.chars().any(|c| c.is_control() || "\\:*?\"<>|".contains(c))
+        })
+}
+
+/// Convierte un nombre cualquiera en uno válido de skill.
+fn slug(name: &str) -> String {
+    let clean: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    clean.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-").chars().take(64).collect()
+}
+
+/// Ordena los archivos elegidos (un `.md` suelto o una carpeta) como una skill.
+fn prepare_import(mut list: Vec<(String, Vec<u8>)>) -> Result<(String, String, Vec<(String, Vec<u8>)>), String> {
+    let mut folder = String::new();
+    // Al elegir una carpeta, todas las rutas empiezan por su nombre.
+    if let Some((top, _)) = list.first().and_then(|f| f.0.split_once('/')) {
+        let prefix = format!("{top}/");
+        if list.iter().all(|f| f.0.starts_with(&prefix)) {
+            folder = top.to_string();
+            for f in &mut list {
+                f.0 = f.0[prefix.len()..].to_string();
+            }
+        }
+    }
+    list.retain(|f| f.0 != MARKER);
+    if list.iter().any(|f| !safe_relative(&f.0)) {
+        return Err("Hay un nombre de archivo no permitido".into());
+    }
+    if let [(path, _)] = list.as_mut_slice() {
+        if let Some(stem) = path.strip_suffix(".md").filter(|s| !s.contains('/')) {
+            if !stem.eq_ignore_ascii_case("skill") {
+                folder = stem.to_string();
+            }
+            *path = "SKILL.md".into();
+        }
+    }
+    let Some(main) = list.iter_mut().find(|f| f.0.eq_ignore_ascii_case("SKILL.md")) else {
+        return Err("No hay un SKILL.md: elige un archivo .md o la carpeta que contiene SKILL.md".into());
+    };
+    main.0 = "SKILL.md".into();
+    let text = String::from_utf8(main.1.clone()).map_err(|_| "SKILL.md no es texto UTF-8")?;
+    let (name, mut description) = frontmatter(&text);
+    let name = slug(if name.is_empty() { &folder } else { &name });
+    if name.is_empty() {
+        return Err("No se pudo saber el nombre: añade `name:` en la cabecera".into());
+    }
+    if !text.trim_start_matches('\u{feff}').starts_with("---") {
+        // Un documento sin cabecera: se le pone para que los agentes lo reconozcan.
+        description = text.lines().map(|l| l.trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or(&name).chars().take(300).collect();
+        let quoted = serde_json::to_string(&description).map_err(|e| e.to_string())?;
+        main.1 = format!("---\nname: {name}\ndescription: {quoted}\n---\n\n{text}").into_bytes();
+    }
+    Ok((name, description, list))
+}
+
+/// Importa una skill desde archivos del PC. Sin `confirm` solo la revisa y no escribe nada.
+pub async fn import(State(state): State<AppState>, client: Client, mut form: Multipart) -> Response {
+    if let Some(r) = deny(&client) {
+        return r;
+    }
+    let (mut target, mut project, mut confirm, mut path) = (String::new(), String::new(), false, String::new());
+    let (mut list, mut bytes) = (Vec::new(), 0usize);
+    loop {
+        let field = match form.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(_) => return api_error(StatusCode::BAD_REQUEST, "No se pudieron leer los archivos"),
+        };
+        let name = field.name().unwrap_or("").to_string();
+        let Ok(data) = field.bytes().await else {
+            return api_error(StatusCode::BAD_REQUEST, "No se pudieron leer los archivos");
+        };
+        let text = || String::from_utf8_lossy(&data).into_owned();
+        match name.as_str() {
+            "target" => target = text(),
+            "project_id" => project = text(),
+            "confirm" => confirm = text() == "1",
+            "path" => path = text(),
+            "file" => {
+                bytes += data.len();
+                if bytes > IMPORT_BYTES || list.len() >= IMPORT_FILES {
+                    return api_error(StatusCode::BAD_REQUEST, "Demasiado grande: máximo 200 archivos y 5 MB");
+                }
+                list.push((std::mem::take(&mut path), data.to_vec()));
+            }
+            _ => {}
+        }
+    }
+    let (name, description, list) = match prepare_import(list) {
+        Ok(x) => x,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+    };
+    let _guard = state.skills.busy.lock().await;
+    let Some(dir) = target_dir(&state, &target, &project).map(|b| b.join(&name)) else {
+        return api_error(StatusCode::BAD_REQUEST, "Destino no válido");
+    };
+    let main = list.iter().find(|f| f.0 == "SKILL.md").map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap_or_default();
+    if !confirm {
+        let files: Vec<&String> = list.iter().map(|f| &f.0).collect();
+        return Json(serde_json::json!({ "name": name, "description": description, "files": files, "content": main,
+            "warnings": warnings(&main), "scripts": list.iter().any(|f| is_script(&f.0)), "exists": dir.exists() }))
+        .into_response();
+    }
+    if dir.exists() {
+        return api_error(StatusCode::CONFLICT, "Ya existe una skill con ese nombre: no se sobrescribe");
+    }
+    let written = list.iter().try_for_each(|(file, data)| {
+        let to = dir.join(file);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(to, data)
+    });
+    if let Err(e) = written {
+        let _ = remove_tree(&dir);
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("No se pudo guardar: {e}"));
+    }
+    write_json(&dir.join(MARKER), &serde_json::json!({ "key": "importada", "installed_at": now_ts() }));
+    StatusCode::CREATED.into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_cannot_escape_and_get_a_header() {
+        let file = |p: &str, t: &str| (p.to_string(), t.as_bytes().to_vec());
+        let (name, description, list) = prepare_import(vec![file("Mi Guía.md", "# Revisar textos\nPasos")]).unwrap();
+        assert_eq!((name.as_str(), description.as_str(), list[0].0.as_str()), ("mi-gu-a", "Revisar textos", "SKILL.md"));
+        let folder = vec![file("pdf/SKILL.md", "---\nname: pdf\ndescription: x\n---\ny"), file("pdf/scripts/a.py", "1")];
+        assert_eq!(prepare_import(folder).unwrap().0, "pdf");
+        assert!(prepare_import(vec![file("SKILL.md", "---\nname: a\n---"), file("../fuera.txt", "1")]).is_err());
+        assert!(prepare_import(vec![file("a.txt", "1")]).is_err());
+    }
 
     #[test]
     fn reads_frontmatter() {

@@ -93,7 +93,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     let (ipc_home, nav_home) = (home.clone(), home.clone());
     let hub = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(format!("{home}app/"))
+        // El número evita que se muestre una página guardada de una versión anterior.
+        .with_url(format!("{home}app/?v={}", std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0)))
         .with_bounds(fill(&window))
         .with_ipc_handler(move |req| {
             if req.uri().to_string().starts_with(&ipc_home) {

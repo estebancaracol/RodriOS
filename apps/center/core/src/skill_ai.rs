@@ -1,8 +1,9 @@
 //! Ayuda de IA para las skills: preguntas y borrador para crear las propias.
 //!
 //! SEGURIDAD: la IA se llama en modo de una sola respuesta, en una carpeta vacía. Claude va sin
-//! herramientas, sin MCP y sin personalizaciones; Codex, en modo de solo lectura. Nada de lo que
-//! responde se ejecuta: es texto que el usuario revisa.
+//! herramientas, sin MCP y sin personalizaciones; Codex, en modo de solo lectura; OpenCode, con
+//! todos los permisos denegados y solo con modelos gratuitos. Nada de lo que responde se ejecuta:
+//! es texto que el usuario revisa.
 
 use axum::{
     extract::State,
@@ -18,7 +19,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{api_error, auth::Client, skills, term::deny, AppState};
+use crate::{
+    api_error,
+    auth::Client,
+    skills,
+    term::{deny, strip_ansi},
+    AppState,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(240);
 const MAX_IDEA: usize = 2000;
@@ -27,6 +34,14 @@ const MAX_IDEA: usize = 2000;
 enum Ai {
     Claude,
     Codex,
+    OpenCode,
+}
+
+const DENY_ALL: &str = r#"{"$schema":"https://opencode.ai/config.json","permissions":[{"action":"*","resource":"*","effect":"deny"}]}"#;
+
+/// Modelos de OpenCode que no cuestan nada. Solo estos se aceptan, para no gastar sin querer.
+fn is_free(model: &str) -> bool {
+    model.starts_with("opencode/") && (model.ends_with("-free") || model == "opencode/big-pickle")
 }
 
 impl Ai {
@@ -34,6 +49,7 @@ impl Ai {
         match s {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "opencode" => Some(Self::OpenCode),
             _ => None,
         }
     }
@@ -42,6 +58,7 @@ impl Ai {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::OpenCode => "opencode",
         }
     }
 }
@@ -92,6 +109,10 @@ fn ask(ai: Ai, model: &str, prompt: String) -> Result<String, String> {
         Ai::Codex => {
             cmd.args(["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-o"]).arg(&answer_file);
         }
+        Ai::OpenCode => {
+            std::fs::write(dir.join("opencode.json"), DENY_ALL).map_err(|e| e.to_string())?;
+            cmd.args(["run", "--standalone", "--archived"]);
+        }
     }
     if !model.is_empty() {
         cmd.args(["--model", model]);
@@ -123,8 +144,13 @@ fn ask(ai: Ai, model: &str, prompt: String) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(200));
         };
         let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        // OpenCode colorea su salida y termina con éxito aunque falle.
+        let (out, err) = (strip_ansi(&out), strip_ansi(&err));
+        if ai == Ai::OpenCode && [&out, &err].iter().any(|s| s.contains("Free usage limit reached")) {
+            return Err("OpenCode: se agotó el límite gratuito por ahora. Prueba otro modelo gratis, más tarde, o usa la opción de copiar y pegar en la web".to_string());
+        }
         let text = match ai {
-            Ai::Claude => out.clone(),
+            Ai::Claude | Ai::OpenCode => out.clone(),
             Ai::Codex => std::fs::read_to_string(&answer_file).unwrap_or_default(),
         };
         if status.success() && !text.trim().is_empty() {
@@ -159,6 +185,22 @@ async fn run(state: &AppState, ai: Ai, model: String, prompt: String) -> Result<
     }
 }
 
+/// Modelos gratuitos que OpenCode ofrece ahora mismo en este PC.
+pub async fn free_models(client: Client) -> Response {
+    if let Some(r) = deny(&client) {
+        return r;
+    }
+    let list = tokio::task::spawn_blocking(|| {
+        let exe = find_program("opencode")?;
+        let out = Command::new(exe).arg("models").stdin(Stdio::null()).output().ok()?;
+        Some(strip_ansi(&String::from_utf8_lossy(&out.stdout)).lines().map(str::trim).filter(|m| valid_model(m) && is_free(m)).map(String::from).collect::<Vec<_>>())
+    })
+    .await
+    .ok()
+    .flatten();
+    Json(serde_json::json!({ "models": list.unwrap_or_default() })).into_response()
+}
+
 #[derive(Deserialize)]
 pub struct QuestionsInput {
     ai: String,
@@ -178,7 +220,7 @@ fn check(client: &Client, ai: &str, model: &str, idea: &str) -> Result<Ai, Respo
     if let Some(r) = deny(client) {
         return Err(r);
     }
-    let Some(ai) = Ai::parse(ai).filter(|_| valid_model(model)) else {
+    let Some(ai) = Ai::parse(ai).filter(|a| valid_model(model) && (*a != Ai::OpenCode || is_free(model))) else {
         return Err(api_error(StatusCode::BAD_REQUEST, "IA o modelo no válidos"));
     };
     if idea.trim().is_empty() || idea.chars().count() > MAX_IDEA {
@@ -275,6 +317,12 @@ mod tests {
         let q: Vec<Question> = json_in("Claro:\n```json\n[{\"question\":\"¿Cuándo?\"}]\n```", '[', ']').unwrap();
         assert_eq!(q[0].question, "¿Cuándo?");
         assert!(json_in::<Vec<Question>>("no hay nada", '[', ']').is_none());
+    }
+
+    #[test]
+    fn opencode_only_uses_free_models() {
+        assert!(is_free("opencode/mimo-v2.6-flash-free") && is_free("opencode/big-pickle"));
+        assert!(!is_free("") && !is_free("opencode/claude-opus") && !is_free("openai/x-free"));
     }
 
     #[test]
