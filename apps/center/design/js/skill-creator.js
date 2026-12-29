@@ -157,7 +157,7 @@
     });
     document.dispatchEvent(new CustomEvent('rodrios:skills-changed'));
     const mark = $('skillTarget').value === 'codex' ? '$' : '/';
-    return `✓ Guardada "${name}". Reinicia el agente y llámala con ${mark}${name} (en OpenCode, @${name}).`;
+    return `Guardada "${name}". Reinicia el agente y llámala con ${mark}${name} (en OpenCode, @${name}).`;
   }));
 
   $('creWays').addEventListener('click', (e) => { const b = e.target.closest('[data-way]'); if (b) choose(b.dataset.way); });

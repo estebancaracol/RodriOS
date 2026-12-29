@@ -1,12 +1,15 @@
 mod auth;
 mod events;
 mod files;
+mod git;
 mod library;
+mod review;
 mod skill_ai;
 mod skills;
 mod team;
 mod term;
 mod translator;
+mod usage;
 
 use auth::{Client, MaybeClient};
 use axum::{
@@ -59,6 +62,8 @@ const SHARE_PAGE: &str = include_str!("../static/share.html");
 pub struct AppState {
     pub terminals: Arc<term::Terminals>,
     skills: Arc<skills::Skills>,
+    pub(crate) watchers: Arc<review::Watchers>,
+    pub(crate) usage: Arc<usage::Cache>,
     pub inner: Arc<RwLock<AppInner>>,
     storage_dir: PathBuf,
     data_file: PathBuf,
@@ -194,6 +199,8 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         terminals: Arc::new(term::Terminals::load(&base_dir)),
         skills: Arc::new(skills::Skills::new(&base_dir)),
+        watchers: Default::default(),
+        usage: Default::default(),
         inner: Arc::new(RwLock::new(AppInner {
             transfers: loaded,
             peers: Vec::new(),
@@ -220,6 +227,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let shutdown_state = state.clone();
+    tokio::spawn(team::watch(state.clone()));
     let app = Router::new()
         .route("/", get(index_page))
         .route("/share", get(index_page))
@@ -267,6 +275,16 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/term/team", get(team::list).post(team::start).delete(team::archive))
         .route("/api/term/team/:id", delete(team::remove))
         .route("/api/term/saved", delete(term::forget_saved))
+        .route("/api/term/team/:id/integrate", post(team::integrate))
+        .route("/api/term/team/:id/reviewed", post(team::reviewed))
+        .route("/api/term/runs/:id/worktrees", delete(team::clean))
+        .route("/api/term/templates", get(team::templates).post(team::save_template))
+        .route("/api/term/templates/:name", delete(team::remove_template))
+        .route("/api/term/usage", get(usage::list))
+        .route("/api/review/:id", get(review::list).post(review::act))
+        .route("/api/review/:id/diff", get(review::diff))
+        .route("/api/review/:id/version", get(review::version))
+        .route("/api/review/:id/commit", post(review::commit))
         .route("/api/term/sessions/:id", delete(term::close))
         .route("/api/term/sessions/:id/ws", get(term::socket))
         .nest_service("/app", tower_http::services::ServeDir::new(design_dir))

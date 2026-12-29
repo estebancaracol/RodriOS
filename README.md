@@ -19,10 +19,30 @@ Centro personal que corre en tu PC. Permite compartir texto y archivos con tus m
 - Al escribir `claude`, `codex` u `opencode` en la terminal de PowerShell para abrir un chat (también con `-c`, `resume` o `--model`), se abre en la pestaña de ese agente. Los demás comandos se ejecutan en PowerShell.
 - La lista de modelos muestra nombre y versión (la de Claude es fija dentro del programa; la de Codex se lee de tu instalación).
 - Imágenes de referencia: copia al proyecto (`.rodrios/referencias/`) una imagen recibida, o pégala con Ctrl+V sobre la terminal; se escribe su ruta para que el agente la lea.
-- Modo "Equipo": define un objetivo común y coordina hasta 8 agentes con rol y tarea propios (de una misma IA o de varias).
+- Modo "Equipo" (ver abajo).
 - El estado "espera tu respuesta" se infiere del texto de la terminal y puede no ser exacto.
 
+### Equipo
+- Un objetivo común y hasta 8 agentes con rol y tarea propios (de una misma IA o de varias).
+- Un worktree de Git por agente (opcional, `.rodrios/worktrees/`, ramas `rodrios/...`) para que no se pisen. Requiere un repositorio con al menos un commit y sin cambios pendientes; las copias no incluyen lo que Git ignora (dependencias, `.env`).
+- Agente Líder (opcional, con worktrees): arranca solo cuando todos entregan su informe, integra los cambios en el directorio principal sin hacer commit y marca "Requiere revisión" lo que no deba decidir solo.
+- Pizarra compartida en `.rodrios/equipo/notas.md` y plantillas de equipo reutilizables.
+- "Quitar copias de trabajo" borra las carpetas y conserva las ramas.
+- El resultado depende de que cada agente siga sus instrucciones. El flujo completo se probó con agentes simulados, todavía no con Claude Code, Codex u OpenCode.
+
 ![Equipo: una tarjeta por agente con su rol y tarea](docs/img/equipo.jpg)
+
+### Revisión
+- Archivos cambiados en el directorio principal o en la copia de cada agente, con quién los tocó; la carpeta se vigila y la lista se actualiza sola.
+- Diferencias línea por línea contra el último commit o entre copias.
+- Aceptar o descartar por archivo, y commit con un mensaje sugerido (sin IA) que puedes editar. Lo descartado se guarda antes en `.rodrios/descartados/`.
+- Traer un archivo de la copia de un agente no pisa tus cambios: si chocan, avisa y no escribe nada.
+
+![Revisión: diferencias de la copia de un agente](docs/img/revision.jpg)
+
+### Consumo por agente
+- Tokens de contexto y archivos leídos, estimados a partir de los registros locales de Claude Code y Codex. No se muestra para OpenCode ni cuando no se puede saber de qué terminal es un registro.
+- La cuota solo aparece si la herramienta la anota (Claude Code no lo hace). La lectura de registros de Codex no se ha probado con datos reales. Son formatos internos de cada herramienta y pueden cambiar.
 
 ### Panel y atajos por proyecto
 - Las tareas se separan en pestañas por carpeta, con porcentaje de avance, tres pasos por agente (recibió la tarea, anotó su avance, entregó el informe) e informes con formato.
@@ -70,7 +90,7 @@ Centro personal que corre en tu PC. Permite compartir texto y archivos con tus m
 - Windows 10 u 11.
 - [Rust](https://rustup.rs) (probado con Rust 1.100).
 - WebView2 (para la ventana de escritorio).
-- Git (para descargar el catálogo de skills).
+- Git (para los worktrees, la pestaña Revisión y el catálogo de skills).
 - Para usar agentes y funciones de IA: tener instalados y con sesión iniciada `claude`, `codex` u `opencode` según corresponda. Estas herramientas usan tu cuenta y consumen tu cuota.
 
 ## Ejecución
@@ -103,7 +123,7 @@ Las pruebas automáticas cubren partes del núcleo, no la interfaz completa.
 ## Estructura del proyecto
 
 ```text
-apps/center/core/     Servidor en Rust (API, terminales, equipo, skills)
+apps/center/core/     Servidor en Rust (API, terminales, equipo, revisión, skills)
 apps/center/design/   Interfaz web de escritorio
 apps/center/desktop/  Ventana de escritorio (WebView2)
 scripts/              Script de arranque en Windows

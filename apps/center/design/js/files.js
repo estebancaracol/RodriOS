@@ -63,7 +63,7 @@
   const source = (text, family) => rows(Code.lines(text.replace(/\r/g, '').replace(/\n$/, ''), family));
 
   // Los cambios sin la cabecera técnica de Git, con los números de línea de cada lado.
-  function changed(diff) {
+  function changed(diff, help = 'Comparado con el último commit.') {
     let oldAt = 0, newAt = 0, body = false, added = 0, removed = 0, html = '';
     for (const l of diff.replace(/\r/g, '').replace(/\n$/, '').split('\n')) {
       const hunk = l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
@@ -76,10 +76,11 @@
       if (!kind) oldAt++;
       html += `<div class="${kind}"><small>${n}</small><b>${kind === 'add' ? '+' : kind === 'del' ? '−' : ''}</b><span>${esc(l.slice(1)) || ' '}</span></div>`;
     }
-    return `<p class="diff-help"><span class="add">+${added} añadidas</span><span class="del">−${removed} quitadas</span>Comparado con el último commit.</p><div class="files-diff">${html}</div>`;
+    return `<p class="diff-help"><span class="add">+${added} añadidas</span><span class="del">−${removed} quitadas</span>${esc(help)}</p><div class="files-diff">${html}</div>`;
   }
 
   window.rodriosMarkdown = markdown;
+  window.rodriosDiff = changed;
 
   // ---------- Memoria de lo que está abierto en cada proyecto ----------
   const storeKey = () => `rodrios_files_${project}`;
@@ -132,7 +133,7 @@
 
   function tabs(g, i) {
     return `<div class="ed-tabs" role="tablist">${g.tabs.map((p) => `<div class="ed-tab${p === g.active ? ' on' : ''}" title="${esc(p)}"><button type="button" role="tab" data-tab="${esc(p)}">${badge(p)}<span>${esc(fileName(p))}</span></button><button type="button" class="ed-x" data-close="${esc(p)}" aria-label="Cerrar ${esc(fileName(p))}">×</button></div>`).join('')}
-      <span class="ed-gap"></span>${i === groups.length - 1 && groups.length < MAX_GROUPS ? '<button type="button" class="ed-act" data-split title="Abrir otra columna para ver dos archivos a la vez">⫿ Dividir</button>' : ''}
+      <span class="ed-gap"></span>${i === groups.length - 1 && groups.length < MAX_GROUPS ? '<button type="button" class="ed-act" data-split title="Abrir otra columna para ver dos archivos a la vez">Dividir</button>' : ''}
       ${groups.length > 1 ? '<button type="button" class="ed-act" data-unsplit title="Cerrar esta columna">× Columna</button>' : ''}</div>`;
   }
 
@@ -177,7 +178,7 @@
       if (!e.dir) return `<button type="button" data-file="${esc(full)}" ${indent}>${badge(e.name)}<span>${esc(e.name)}</span></button>`;
       const opened = dirs.has(full);
       const inside = opened ? await folder(full, depth + 1).catch(() => '') : '';
-      return `<button type="button" data-dir="${esc(full)}" aria-expanded="${opened}" ${indent}><b class="ftype fdir">${opened ? '▾' : '▸'}</b><span>${esc(e.name)}</span></button>${inside}`;
+      return `<button type="button" data-dir="${esc(full)}" aria-expanded="${opened}" ${indent}><b class="ftype fdir${opened ? ' open' : ''}"></b><span>${esc(e.name)}</span></button>${inside}`;
     }));
     return rows.join('') + (data.truncated ? note('Hay más elementos que no se muestran.') : '');
   }

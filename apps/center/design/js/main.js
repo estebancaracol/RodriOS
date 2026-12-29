@@ -186,7 +186,7 @@
     $('statOnline').textContent = online;
     $('statPaired').textContent = peers.length;
     $('statDevicesMeta').innerHTML = peers.length
-      ? `<span class="pill pill-green">● ${online} en línea</span> <span class="pill pill-blue">● ${peers.length} emparejado${peers.length === 1 ? '' : 's'}</span>`
+      ? `<span class="pill pill-green">${online} en línea</span> <span class="pill pill-blue">${peers.length} emparejado${peers.length === 1 ? '' : 's'}</span>`
       : 'Ningún móvil emparejado todavía';
     const badge = $('navDevicesBadge');
     badge.hidden = !peers.length; badge.textContent = peers.length;

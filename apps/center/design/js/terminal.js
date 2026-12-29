@@ -10,7 +10,8 @@
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const LABEL = { working: 'Trabajando', waiting: 'Espera tu respuesta', idle: 'En reposo', done: 'Terminado', error: 'Terminó con error', off: 'Sin iniciar' };
-  const data = { agents: [], projects: [], sessions: [], saved: [] };
+  const data = { agents: [], projects: [], sessions: [], saved: [], usage: {} };
+  let usageAt = 0, templates = [];
   let tasks = [], mode = 'terms', teamSig = '', savedSig = '', seenRunning = new Set();
   const logoKey = (a) => (!a ? '' : a.id === 'shell' || !a.cmd ? 'shell' : a.cmd.split(/\s+/)[0]);
   // Los miembros de un equipo tienen id `<agente>~xxxxxxxx`: usan el logo de su IA.
@@ -47,6 +48,8 @@
     try {
       const [overview, list] = await Promise.all([api('/api/term'), api('/api/term/team')]);
       Object.assign(data, overview);
+      // Leer los registros cuesta más: con menos frecuencia.
+      if (Date.now() - usageAt > 6000) { usageAt = Date.now(); data.usage = await api('/api/term/usage').catch(() => ({})); }
       notifyFinished(list);
       tasks = list;
       // Un comando escrito en PowerShell abrió un agente: ir a su pestaña.
@@ -80,6 +83,15 @@
     $('termSaved').hidden = !closed.length;
     $('termSaved').innerHTML = `<option value="">Guardados (${closed.length})…</option>${closed.map((s) => `<option value="${esc(s.path)}">${esc(s.name)} — ${esc(s.path)}</option>`).join('')}`;
   }
+
+  // ---------- Consumo ----------
+  const thousands = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${Math.round(n / 1000)} mil` : `${(n / 1e6).toFixed(1)} M`);
+  const usageText = (u) => [
+    `Contexto: ${thousands(u.context)} tokens${u.window ? ` (${Math.round((u.context / u.window) * 100)} % de ${thousands(u.window)})` : ''}`,
+    u.files_read === null ? '' : `${u.files_read} ${u.files_read === 1 ? 'archivo leído' : 'archivos leídos'}`,
+    u.quota === null ? '' : `cuota usada: ${Math.round(u.quota)} %`,
+    u.model,
+  ].filter(Boolean).join(' · ');
 
   // ---------- Terminales ----------
   function drop(id, t) {
@@ -149,8 +161,9 @@
       ${dot(worst(data.sessions.filter((s) => s.project_id === p.id)))}${esc(p.name)}</button>`).join('');
     $('termAgents').innerHTML = cards().map((a) => {
       const status = sessionOf(projectId, a.id)?.status || 'off';
-      return `<button type="button" class="term-agent${a.id === agentId ? ' on' : ''}" data-agent="${esc(a.id)}">
-        ${dot(status)}<span class="term-agent-logo">${logoOf(a, a.name, 30)}</span><strong>${esc(a.name)}</strong><small>${LABEL[status]}</small>${a.model ? `<em>${esc(a.model)}</em>` : ''}</button>`;
+      const use = data.usage[sessionOf(projectId, a.id)?.id];
+      return `<button type="button" class="term-agent${a.id === agentId ? ' on' : ''}" data-agent="${esc(a.id)}"${use ? ` title="${esc(usageText(use))}"` : ''}>
+        ${dot(status)}<span class="term-agent-logo">${logoOf(a, a.name, 30)}</span><strong>${esc(a.name)}</strong><small>${LABEL[status]}</small>${a.model ? `<em>${esc(a.model)}</em>` : ''}${use ? `<em class="ctx">${thousands(use.context)} de contexto</em>` : ''}</button>`;
     }).join('');
 
     const project = data.projects.find((p) => p.id === projectId);
@@ -202,6 +215,7 @@
     $('boardView').hidden = mode !== 'panel';
     $('skillsView').hidden = mode !== 'skills';
     $('filesView').hidden = mode !== 'files';
+    $('reviewView').hidden = mode !== 'review';
     $('libraryView').hidden = mode !== 'library';
     $('termTop').hidden = mode === 'skills';
     document.dispatchEvent(new CustomEvent('rodrios:mode', { detail: { mode, projects: data.projects, projectId } }));
@@ -214,7 +228,7 @@
   const rows = () => [...$('teamRows').children];
   const teamAgents = () => data.agents.filter((a) => a.team);
 
-  function addRow() {
+  function addRow(preset) {
     if (rows().length >= MAX_TEAM || !teamAgents().length) return;
     const ai = $('teamAi').value;
     const row = document.createElement('div');
@@ -229,9 +243,15 @@
     const list = row.querySelector('datalist');
     list.id = `models-${Math.random().toString(36).slice(2)}`;
     row.querySelector('[data-model]').setAttribute('list', list.id);
-    if (ai) row.querySelector('[data-ai]').value = ai;
+    const chosen = preset?.agent_id && teamAgents().some((a) => a.id === preset.agent_id) ? preset.agent_id : ai;
+    if (chosen) row.querySelector('[data-ai]').value = chosen;
     $('teamRows').appendChild(row);
     syncRow(row);
+    if (preset) {
+      row.querySelector('[data-name]').value = preset.name || '';
+      row.querySelector('[data-task]').value = preset.task || '';
+      if (!row.querySelector('[data-model]').disabled) row.querySelector('[data-model]').value = preset.model || '';
+    }
     syncAdd();
   }
 
@@ -259,10 +279,84 @@
     if ([...$('teamAi').options].some((o) => o.value === before) && $('teamRows').children.length) $('teamAi').value = before;
     if (!rows().length) { addRow(); addRow(); } else rows().forEach(syncRow);
     syncAdd();
+    const leader = $('teamLeaderAi').value;
+    $('teamLeaderAi').innerHTML = teamAgents().map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+    if (leader) $('teamLeaderAi').value = leader;
+    syncLeader();
   }
 
+  function syncLeader() {
+    const isolated = $('teamIsolate').checked;
+    $('teamLeader').disabled = !isolated;
+    $('teamLeaderPick').hidden = !(isolated && $('teamLeader').checked);
+    const agent = data.agents.find((a) => a.id === $('teamLeaderAi').value);
+    const model = $('teamLeaderModel');
+    model.disabled = !agent?.models;
+    model.placeholder = agent?.models ? 'Modelo predeterminado' : 'Se elige dentro de la IA';
+    if (model.dataset.ai !== $('teamLeaderAi').value) { model.value = ''; model.dataset.ai = $('teamLeaderAi').value; }
+    fillModels($('teamLeaderModels'), agent);
+  }
+  const leaderChoice = () => ($('teamIsolate').checked && $('teamLeader').checked && $('teamLeaderAi').value
+    ? { agent_id: $('teamLeaderAi').value, model: $('teamLeaderModel').value.trim() } : null);
+  const rowValues = () => rows().map((r) => ({
+    agent_id: r.querySelector('[data-ai]').value,
+    name: r.querySelector('[data-name]').value.trim(),
+    model: r.querySelector('[data-model]').value.trim(),
+    task: r.querySelector('[data-task]').value.trim(),
+  }));
+
+  // ---------- Plantillas de equipo ----------
+  const BUILT_IN = [
+    { name: 'Líder + Backend + Interfaz + Pruebas', isolate: true, leader: {}, members: [
+      { name: 'Implementador Backend', task: 'Implementa la parte del servidor y los datos del objetivo común. No toques la interfaz.' },
+      { name: 'Implementador de interfaz', task: 'Implementa la parte visual del objetivo común respetando el diseño existente. No toques el servidor.' },
+      { name: 'Tester', task: 'Escribe y ejecuta pruebas del objetivo común. Anota en la pizarra los fallos que encuentres.' },
+    ] },
+    { name: 'Líder + dos propuestas', isolate: true, leader: {}, members: [
+      { name: 'Propuesta A', task: 'Resuelve el objetivo común de la forma más sencilla posible.' },
+      { name: 'Propuesta B', task: 'Resuelve el objetivo común pensando en que crezca y sea fácil de mantener.' },
+    ] },
+  ];
+  const allTemplates = () => [...BUILT_IN, ...templates];
+  function paintTemplates(pick = '') {
+    $('teamTemplate').innerHTML = `<option value="">Usar una plantilla de equipo…</option>${allTemplates().map((t, i) => `<option value="${i}">${esc(t.name)}</option>`).join('')}`;
+    const at = allTemplates().findIndex((t) => t.name === pick);
+    $('teamTemplate').value = at < 0 ? '' : String(at);
+    $('teamTemplateDelete').hidden = at < BUILT_IN.length;
+  }
+  const loadTemplates = (pick) => api('/api/term/templates').then((t) => { templates = t; paintTemplates(pick); }).catch(() => paintTemplates());
+  $('teamTemplate').addEventListener('change', (e) => {
+    const t = allTemplates()[+e.target.value];
+    $('teamTemplateDelete').hidden = !e.target.value || +e.target.value < BUILT_IN.length;
+    if (!e.target.value || !t) return;
+    $('teamAi').value = '';
+    $('teamRows').innerHTML = '';
+    t.members.forEach(addRow);
+    rows().forEach(syncRow);
+    $('teamIsolate').checked = t.isolate;
+    $('teamLeader').checked = !!t.leader;
+    if (t.leader?.agent_id) $('teamLeaderAi').value = t.leader.agent_id;
+    syncLeader();
+    if (t.leader?.model) $('teamLeaderModel').value = t.leader.model;
+    syncAdd();
+  });
+  $('teamTemplateSave').addEventListener('click', () => run(async () => {
+    const name = $('teamTemplateName').value.trim();
+    if (!name) throw new Error('Escribe un nombre para la plantilla');
+    if (BUILT_IN.some((t) => t.name === name)) throw new Error('Ese nombre ya lo usa una plantilla incluida');
+    await api('/api/term/templates', 'POST', { name, isolate: $('teamIsolate').checked, leader: leaderChoice(), members: rowValues() });
+    $('teamTemplateName').value = '';
+    await loadTemplates(name);
+    toast(`Plantilla "${name}" guardada`);
+  }));
+  $('teamTemplateDelete').addEventListener('click', async () => {
+    const t = allTemplates()[+$('teamTemplate').value];
+    if (t && await window.rodriosConfirm({ title: `¿Borrar la plantilla "${t.name}"?`, text: '', ok: 'Borrar', danger: true })) run(async () => { await api(`/api/term/templates/${encodeURIComponent(t.name)}`, 'DELETE'); await loadTemplates(); });
+  });
+  ['teamIsolate', 'teamLeader', 'teamLeaderAi'].forEach((id) => $(id).addEventListener('change', syncLeader));
+
   $('teamAi').addEventListener('change', () => rows().forEach(syncRow));
-  $('teamAdd').addEventListener('click', addRow);
+  $('teamAdd').addEventListener('click', () => addRow());
   $('teamRows').addEventListener('change', (e) => { if (e.target.matches('[data-ai]')) syncRow(e.target.closest('.team-card')); });
   $('teamRows').addEventListener('click', (e) => { if (e.target.closest('[data-drop]')) { e.target.closest('.team-card').remove(); syncAdd(); } });
 
@@ -270,15 +364,10 @@
   $('teamForm').addEventListener('submit', (e) => {
     e.preventDefault();
     run(async () => {
-      const list = rows().map((r) => ({
-        agent_id: r.querySelector('[data-ai]').value,
-        name: r.querySelector('[data-name]').value.trim(),
-        model: r.querySelector('[data-model]').value.trim(),
-        task: r.querySelector('[data-task]').value.trim(),
-      })).filter((x) => x.task);
+      const list = rowValues().filter((x) => x.task);
       if (!projectId) throw new Error('Añade primero un proyecto');
       if (!$('teamGoal').value.trim() || !list.length) throw new Error('Escribe el objetivo y al menos una tarea');
-      await api('/api/term/team', 'POST', { project_id: projectId, goal: $('teamGoal').value, tasks: list });
+      await api('/api/term/team', 'POST', { project_id: projectId, goal: $('teamGoal').value, tasks: list, isolate: $('teamIsolate').checked, leader: leaderChoice() });
       document.querySelectorAll('#teamRows [data-task]').forEach((el) => (el.value = ''));
       $('teamGoal').value = '';
       setMode('panel');
@@ -300,7 +389,7 @@
     showError('');
     render(true);
     showCurrent(true);
-    if (p && (mode === 'files' || mode === 'library')) setMode(mode);
+    if (p && ['files', 'library', 'review'].includes(mode)) setMode(mode);
   });
 
   $('termStart').addEventListener('click', () => run(async () => {
@@ -366,6 +455,13 @@
   // Para references.js y panel.js.
   window.rodriosTerm = {
     openPath,
+    usageText,
+    // Abre la pestaña de revisión en la copia de un agente.
+    review: async (path, source) => {
+      await run(async () => select((await api('/api/term/projects', 'POST', { path })).id));
+      setMode('review');
+      document.dispatchEvent(new CustomEvent('rodrios:review', { detail: source }));
+    },
     run: (url, method, body) => run(() => api(url, method, body)),
     jump: (project, agent) => { select(project, agent); setMode('terms'); },
     copy: (text) => navigator.clipboard.writeText(text).then(() => toast(`Copiado: ${text}`), () => showError('No se pudo copiar')),
@@ -392,4 +488,5 @@
   setInterval(() => { if (!document.hidden) refresh(); }, 1500);
   api('/api/term/models').then((m) => { models = m; modelFor = null; refresh(); }).catch(() => {});
   refresh();
+  loadTemplates();
 })();

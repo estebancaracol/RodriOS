@@ -29,7 +29,10 @@
 
   // Situación de una tarea en palabras, color y avance (0 a 3).
   function state(k) {
+    if (k.review) return { cls: 'wait', label: 'Requiere revisión', step: k.status === 'done' ? 3 : 2 };
     if (k.status === 'done') return { cls: 'done', label: 'Terminada', step: 3 };
+    if (k.status === 'pending') return { cls: 'wait', label: 'Espera a los demás', step: 0 };
+    if (k.status === 'starting') return { cls: 'run', label: 'Arrancando', step: 0 };
     const step = k.progress ? 2 : 1;
     if (k.status === 'running') {
       const live = k.live || 'working';
@@ -38,27 +41,34 @@
     return { cls: 'fail', label: k.status === 'error' ? 'Falló' : 'Se detuvo sin informe', step };
   }
 
+  const CHECK = '<svg class="i" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const STEPS = ['Recibió la tarea', 'Anotó su avance', 'Entregó el informe'];
   function stepper(k, s) {
-    const done = [true, !!k.progress, !!k.report];
+    const done = [k.status !== 'pending', !!k.progress, !!k.report];
     const current = k.status === 'running' ? done.indexOf(false) : -1;
-    return `<ol class="steps">${STEPS.map((t, i) => `<li class="${done[i] ? 'ok' : i === current ? 'now' : k.status !== 'running' ? 'miss' : ''}"><i>${done[i] ? '✓' : i + 1}</i><span>${t}</span></li>`).join('')}</ol>`;
+    return `<ol class="steps">${STEPS.map((t, i) => `<li class="${done[i] ? 'ok' : i === current ? 'now' : !['running', 'starting', 'pending'].includes(k.status) ? 'miss' : ''}"><i>${done[i] ? CHECK : i + 1}</i><span>${t}</span></li>`).join('')}</ol>`;
   }
 
   // Cada línea del avance es un punto en una línea de tiempo.
   const timeline = (text) => `<ul class="timeline">${text.split(/\r?\n/).map((l) => l.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
 
-  function task(k, open) {
+  function task(k, open, workers) {
     const s = state(k);
-    const time = k.finished_at ? `${clock(k.created_at)} → ${clock(k.finished_at)} · tardó ${lasted(k.finished_at - k.created_at)}` : `lleva ${lasted(Math.max(0, Math.round(Date.now() / 1000) - k.created_at))}`;
+    const waiting = workers.some((w) => w.status === 'running');
+    const time = k.status === 'pending' ? 'empezará cuando terminen' : k.finished_at ? `de ${clock(k.created_at)} a ${clock(k.finished_at)} · tardó ${lasted(k.finished_at - k.created_at)}` : `lleva ${lasted(Math.max(0, Math.round(Date.now() / 1000) - k.created_at))}`;
     const fold = (id, title, html) => `<details data-id="${esc(id)}"${open.has(id) ? ' open' : ''}><summary>${title}</summary>${html}</details>`;
-    return `<article class="task ${s.cls}">
+    const review = k.review ? `<div class="task-review"><strong>El Líder necesita que decidas</strong><div class="files-md">${window.rodriosMarkdown(k.review)}</div>
+      <p>Responde en su terminal y, cuando esté resuelto, márcalo.</p><button type="button" class="btn btn-secondary btn-small" data-jump="${esc(k.project_id)}|${esc(k.agent_id)}">Ir a su terminal</button>
+      <button type="button" class="btn btn-ghost btn-small" data-reviewed="${esc(k.id)}">Marcar como resuelta</button></div>` : '';
+    return `<article class="task ${s.cls}${k.role === 'leader' ? ' leader' : ''}">
       <header>${logo(baseOf(k.agent_id), k.agent_name, 30)}<div><strong>${esc(k.agent_name)}</strong><small>${k.model ? `${esc(k.model)} · ` : ''}${time}</small></div><span class="pill ${s.cls}">${esc(s.label)}</span></header>
       <p class="task-text">${esc(k.task)}</p>
+      ${k.branch ? `<p class="task-branch">Rama <code>${esc(k.branch)}</code>${k.isolated ? '' : ' (copia quitada)'}</p>` : ''}
+      ${review}
       ${stepper(k, s)}
       ${k.progress ? fold(`a-${k.id}`, 'Ver avance', timeline(k.progress)) : ''}
       ${k.report ? fold(`r-${k.id}`, 'Ver informe', `<div class="files-md report">${window.rodriosMarkdown ? window.rodriosMarkdown(k.report) : esc(k.report)}</div>`) : ''}
-      <footer><button type="button" data-brief="${esc(k.project_path)}|${esc(k.id)}">Ver instrucciones</button>${k.archived ? `<button type="button" data-forget-task="${esc(k.id)}">Quitar del historial</button>` : ''}</footer>
+      <footer>${k.status === 'pending' ? `${waiting ? '' : `<button type="button" data-integrate="${esc(k.id)}">Integrar lo que hay</button>`}<button type="button" data-forget-task="${esc(k.id)}">Cancelar Líder</button>` : `<button type="button" data-brief="${esc(k.project_path)}|${esc(k.id)}">Ver instrucciones</button>`}${k.isolated ? `<button type="button" data-review="${esc(k.project_path)}|${esc(k.id)}">Ver sus cambios</button>` : ''}${k.archived ? `<button type="button" data-forget-task="${esc(k.id)}">Quitar del historial</button>` : ''}</footer>
     </article>`;
   }
 
@@ -66,10 +76,12 @@
   function teams(list) {
     const groups = [];
     for (const k of [...list].sort((a, b) => b.created_at - a.created_at)) {
-      const g = groups.find((x) => x.key === k.key && x.goal === k.goal && Math.abs(x.at - k.created_at) < 60);
+      const g = groups.find((x) => x.key === k.key && (k.run ? x.run === k.run : x.goal === k.goal && Math.abs(x.at - k.created_at) < 60));
       if (g) g.tasks.unshift(k);
-      else groups.push({ key: k.key, goal: k.goal, at: k.created_at, path: k.project_path, tasks: [k] });
+      else groups.push({ run: k.run, key: k.key, goal: k.goal, at: k.created_at, path: k.project_path, tasks: [k] });
     }
+    // El Líder, al final de su equipo.
+    groups.forEach((g) => g.tasks.sort((a, b) => (a.role === 'leader') - (b.role === 'leader')));
     return groups;
   }
 
@@ -78,13 +90,16 @@
     const done = g.tasks.filter((k) => k.status === 'done').length;
     const failed = g.tasks.filter((k) => k.status === 'error' || k.status === 'stopped').length;
     const percent = Math.round((g.tasks.reduce((sum, k) => sum + state(k).step, 0) / (total * 3)) * 100);
-    const running = g.tasks.some((k) => k.status === 'running');
-    const summary = done === total ? '¡Objetivo cumplido!' : `${done} de ${total} ${total === 1 ? 'tarea terminada' : 'tareas terminadas'}${failed ? ` · ${failed} sin terminar` : ''}`;
-    return `<section class="team-run${done === total ? ' complete' : ''}">
+    const running = g.tasks.some((k) => k.status === 'running' || k.status === 'starting');
+    const review = g.tasks.some((k) => k.review);
+    const workers = g.tasks.filter((k) => k.role !== 'leader');
+    const summary = review ? 'Requiere tu revisión' : done === total ? 'Objetivo cumplido' : `${done} de ${total} ${total === 1 ? 'tarea terminada' : 'tareas terminadas'}${failed ? ` · ${failed} sin terminar` : ''}`;
+    return `<section class="team-run${done === total && !review ? ' complete' : ''}">
       <div class="team-run-head"><div class="ring" style="--p:${percent}"><b>${percent}%</b></div>
         <div><h4>${esc(g.goal)}</h4><small>${showFolder ? `${esc(folderName(g.path))} · ` : ''}${day(g.at)}, ${clock(g.at)} · ${summary}${running ? ' · en marcha' : ''}</small>
         <div class="bar">${g.tasks.map((k) => `<span class="${state(k).cls}" title="${esc(k.agent_name)}: ${esc(state(k).label)}"></span>`).join('')}</div></div></div>
-      <div class="tasks">${g.tasks.map((k) => task(k, open)).join('')}</div>
+      <div class="team-run-tools">${g.run ? `<button type="button" data-board="${esc(g.path)}">Ver pizarra</button>` : ''}${!running && g.tasks.some((k) => k.isolated) ? `<button type="button" data-clean="${esc(g.run)}">Quitar copias de trabajo</button>` : ''}</div>
+      <div class="tasks">${g.tasks.map((k) => task(k, open, workers)).join('')}</div>
     </section>`;
   }
 
@@ -113,13 +128,13 @@
     const history = stored.length ? `<details class="history" data-id="history"${open.has('history') ? ' open' : ''}><summary>Historial guardado (${stored.length})</summary>${teams(stored).map((g) => team(g, open, !folder)).join('')}</details>` : '';
     $('boardTasks').innerHTML = (teams(current).map((g) => team(g, open, !folder)).join('')
       || `<p class="board-none">${folder ? 'No hay tareas actuales en este proyecto.' : 'Todavía no hay tareas. Créalas en la pestaña Equipo.'}</p>`) + history;
-    $('boardClear').hidden = !data.tasks.some((k) => !k.archived && k.status !== 'running');
+    $('boardClear').hidden = !data.tasks.some((k) => !k.archived && !['running', 'starting', 'pending'].includes(k.status));
   }
 
   function paintSessions() {
     const name = (id) => data.projects.find((p) => p.id === id)?.name || '—';
     $('boardSessions').innerHTML = data.sessions.map((s) => `<button type="button" class="board-card" data-jump="${esc(s.project_id)}|${esc(s.agent_id)}">${logo(baseOf(s.agent_id), s.name, 28)}
-        <div><p><strong>${esc(s.name)}</strong> · ${esc(name(s.project_id))}${s.model ? ` · ${esc(s.model)}` : ''}</p><p class="board-meta">${esc(s.last_line)}</p></div>
+        <div><p><strong>${esc(s.name)}</strong> · ${esc(name(s.project_id))}${s.model ? ` · ${esc(s.model)}` : ''}</p><p class="board-meta">${esc(s.last_line)}</p>${data.usage[s.id] ? `<p class="board-usage">${esc(window.rodriosTerm.usageText(data.usage[s.id]))}</p>` : ''}</div>
         <span class="board-state"><span class="term-dot ${s.status}"></span>${LABEL[s.status]}</span></button>`).join('') || '<p class="board-none">No hay terminales abiertas.</p>';
   }
 
@@ -128,7 +143,7 @@
     // El minuto entra en la firma para que "lleva 3 min" avance solo.
     const a = JSON.stringify([data.tasks, data.saved, selected, Math.floor(Date.now() / 60000)]);
     if (a !== tasksSig) { tasksSig = a; paint(); }
-    const b = JSON.stringify([data.sessions, data.projects]);
+    const b = JSON.stringify([data.sessions, data.projects, data.usage]);
     if (b !== sessionsSig) { sessionsSig = b; paintSessions(); }
   }
 
@@ -144,6 +159,11 @@
     else if (d.copy) term.copy(d.copy);
     else if (d.brief) { const [path, id] = d.brief.split('|'); term.openFile(path, `.rodrios/tareas/${id}.md`); }
     else if (d.jump) term.jump(...d.jump.split('|'));
+    else if (d.review) term.review(...d.review.split('|'));
+    else if (d.board) term.openFile(d.board, '.rodrios/equipo/notas.md');
+    else if (d.integrate) term.run(`/api/term/team/${d.integrate}/integrate`, 'POST');
+    else if (d.reviewed) term.run(`/api/term/team/${d.reviewed}/reviewed`, 'POST');
+    else if (d.clean && await window.rodriosConfirm({ title: '¿Quitar las copias de este equipo?', text: 'Se cierran sus terminales y se borran las carpetas. Sus cambios quedan guardados en sus ramas; lo que Git ignora (dependencias, .env) se pierde.', ok: 'Quitar', danger: true })) term.run(`/api/term/runs/${d.clean}/worktrees`, 'DELETE');
     else if (b.id === 'boardClear') term.run('/api/term/team', 'DELETE');
     else if (d.forgetTask && await window.rodriosConfirm({ title: '¿Quitar esta tarea del historial?', text: 'Los archivos del proyecto no se borran.', ok: 'Quitar', danger: true })) term.run(`/api/term/team/${d.forgetTask}`, 'DELETE');
     else if (d.forget && await window.rodriosConfirm({ title: '¿Olvidar este atajo?', text: `Se quita "${d.forget}" de la lista y se borra su historial de tareas. La carpeta y sus archivos NO se tocan.`, ok: 'Olvidar', danger: true })) term.run('/api/term/saved', 'DELETE', { path: d.forget });

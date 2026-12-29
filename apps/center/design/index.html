@@ -6,7 +6,7 @@
   <title>RodriOS Center</title>
   <meta name="description" content="RodriOS Center: compartir por Wi-Fi y terminales de agentes en tu PC." />
   <link rel="stylesheet" href="./vendor/xterm.css" />
-  <link rel="stylesheet" href="./css/main.css?v=12" />
+  <link rel="stylesheet" href="./css/main.css?v=13" />
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -309,6 +309,7 @@
             <button type="button" data-mode="panel">Panel</button>
             <button type="button" data-mode="skills">Skills</button>
             <button type="button" data-mode="files">Archivos</button>
+            <button type="button" data-mode="review">Revisión</button>
             <button type="button" data-mode="library">Biblioteca</button>
           </div>
           <div class="term-top" id="termTop">
@@ -325,16 +326,23 @@
             <details class="skill-create">
               <summary>Guía: ¿cómo sé que están trabajando en equipo?</summary>
               <div class="team-guide">
-                <p>Los agentes <strong>no chatean entre sí</strong>. Se coordinan con archivos en <code>.rodrios/tareas/</code> de tu proyecto:</p>
+                <p>Los agentes <strong>no chatean entre sí</strong>. Se coordinan con archivos dentro de <code>.rodrios/</code> en tu proyecto:</p>
                 <ol>
                   <li><strong>Instrucciones:</strong> cada uno recibe el objetivo común, su tarea y la de sus compañeros.</li>
-                  <li><strong>Avance:</strong> se le pide anotar su plan, sus pasos y qué informe de un compañero leyó.</li>
-                  <li><strong>Informe:</strong> al terminar resume qué hizo. Los demás pueden leerlo.</li>
+                  <li><strong>Pizarra:</strong> <code>.rodrios/equipo/notas.md</code>, donde dejan hallazgos, rutas y decisiones.</li>
+                  <li><strong>Informe:</strong> al terminar resumen qué hicieron.</li>
+                  <li><strong>Integración:</strong> con worktrees, cuando todos entregan arranca el Agente Líder, junta los cambios en el directorio principal y marca "Requiere revisión" lo que no deba decidir solo. No hace commit.</li>
                 </ol>
-                <p>Dónde mirarlo: en <strong>Panel</strong> ves quién está en marcha y sus marcas ✓, y en <strong>Archivos</strong> lo que van cambiando. Si un agente pide permiso, ábrelo en <strong>Terminales</strong> y respóndele.</p>
-                <p>Límites: todos arrancan a la vez, así que uno que dependa de otro quizá no espere su informe. Las notas dependen de que el agente obedezca. Si el orden importa, lanza primero una tarea y, cuando termine, la siguiente.</p>
+                <p>Dónde mirarlo: en <strong>Panel</strong> el avance, en <strong>Revisión</strong> los cambios de cada uno. Si un agente pide permiso (o confirmar que confías en su carpeta), ábrelo en <strong>Terminales</strong> y respóndele.</p>
+                <p>Límites: los trabajadores arrancan a la vez. Cada copia sale del último commit, así que no trae lo que Git ignora (por ejemplo <code>node_modules</code> o <code>.env</code>). Lo que anoten depende de que el agente obedezca.</p>
               </div>
             </details>
+            <div class="team-templates">
+              <select id="teamTemplate" aria-label="Plantilla de equipo"></select>
+              <button type="button" class="btn btn-ghost btn-small" id="teamTemplateDelete" hidden>Borrar plantilla</button>
+              <input id="teamTemplateName" maxlength="40" placeholder="Nombre para guardar esta configuración" aria-label="Nombre de la plantilla" />
+              <button type="button" class="btn btn-secondary btn-small" id="teamTemplateSave">Guardar plantilla</button>
+            </div>
             <label for="teamAi">IA del equipo</label>
             <select id="teamAi"></select>
             <label for="teamGoal">Objetivo común</label>
@@ -342,6 +350,15 @@
             <div class="team-grid">
               <div id="teamRows"></div>
               <button class="team-add" type="button" id="teamAdd"><b>+</b>Añadir agente</button>
+            </div>
+            <div class="team-options">
+              <label class="check"><input type="checkbox" id="teamIsolate" checked /> <span><b>Un worktree por agente</b><small>Cada uno edita su copia y no pisa a los demás. Necesita Git sin cambios pendientes.</small></span></label>
+              <label class="check"><input type="checkbox" id="teamLeader" checked /> <span><b>Con Agente Líder</b><small>Integra el trabajo cuando todos terminan. Consume tu cuota aparte.</small></span></label>
+              <div class="team-leader" id="teamLeaderPick">
+                <select id="teamLeaderAi" aria-label="IA del Agente Líder"></select>
+                <input id="teamLeaderModel" list="teamLeaderModels" placeholder="Modelo predeterminado" aria-label="Modelo del Agente Líder" />
+                <datalist id="teamLeaderModels"></datalist>
+              </div>
             </div>
             <button class="btn btn-primary" type="submit">Poner al equipo a trabajar</button>
           </form>
@@ -352,6 +369,22 @@
             <div id="boardTasks"></div>
             <div class="board-head"><h3>Terminales abiertas</h3></div>
             <div id="boardSessions"></div>
+          </div>
+          <div class="files review" id="reviewView" hidden>
+            <aside class="files-side">
+              <select id="reviewSource" aria-label="De dónde ver los cambios"></select>
+              <div class="board-head"><h3 id="reviewBranch">Revisión</h3><button type="button" class="btn btn-ghost btn-small" id="reviewRefresh">Actualizar</button></div>
+              <div class="files-list review-files" id="reviewFiles"></div>
+              <form class="review-commit" id="reviewCommit" hidden>
+                <label for="reviewMessage">Mensaje del commit (sugerido, puedes cambiarlo)</label>
+                <textarea id="reviewMessage" rows="3" maxlength="2000"></textarea>
+                <button class="btn btn-primary btn-small" type="submit" id="reviewCommitButton">Commit</button>
+              </form>
+            </aside>
+            <div class="review-main">
+              <p class="term-error" id="reviewError" role="alert" hidden></p>
+              <section class="files-main" id="reviewDiff"></section>
+            </div>
           </div>
           <div class="skills" id="skillsView" hidden>
             <p class="team-help">Una skill son instrucciones (a veces con scripts) que el agente obedece. Aquí solo aparecen las de repositorios oficiales; revisa el contenido antes de instalar. Descargar el catálogo no ejecuta nada.</p>
@@ -514,23 +547,24 @@
     </div>
   </div>
 
-  <script src="./js/logos.js?v=12" defer></script>
-  <script src="./js/ui.js?v=12" defer></script>
-  <script src="./js/ai-web.js?v=12" defer></script>
-  <script src="./js/main.js?v=12" defer></script>
+  <script src="./js/logos.js?v=13" defer></script>
+  <script src="./js/ui.js?v=13" defer></script>
+  <script src="./js/ai-web.js?v=13" defer></script>
+  <script src="./js/main.js?v=13" defer></script>
   <script src="./vendor/xterm.js" defer></script>
   <script src="./vendor/addon-fit.js" defer></script>
-  <script src="./js/terminal.js?v=12" defer></script>
-  <script src="./js/references.js?v=12" defer></script>
-  <script src="./js/panel.js?v=12" defer></script>
-  <script src="./js/highlight.js?v=12" defer></script>
-  <script src="./js/files.js?v=12" defer></script>
-  <script src="./js/library.js?v=12" defer></script>
-  <script src="./js/chatapps.js?v=12" defer></script>
-  <script src="./js/skill-find.js?v=12" defer></script>
-  <script src="./js/translate-md.js?v=12" defer></script>
-  <script src="./js/skills.js?v=12" defer></script>
-  <script src="./js/skill-creator.js?v=12" defer></script>
+  <script src="./js/terminal.js?v=13" defer></script>
+  <script src="./js/references.js?v=13" defer></script>
+  <script src="./js/panel.js?v=13" defer></script>
+  <script src="./js/highlight.js?v=13" defer></script>
+  <script src="./js/files.js?v=13" defer></script>
+  <script src="./js/review.js?v=13" defer></script>
+  <script src="./js/library.js?v=13" defer></script>
+  <script src="./js/chatapps.js?v=13" defer></script>
+  <script src="./js/skill-find.js?v=13" defer></script>
+  <script src="./js/translate-md.js?v=13" defer></script>
+  <script src="./js/skills.js?v=13" defer></script>
+  <script src="./js/skill-creator.js?v=13" defer></script>
   <!-- Visor de transferencias -->
   <div class="xv" id="viewer" aria-hidden="true">
     <div class="xv-sheet" role="dialog" aria-modal="true" aria-labelledby="vTitle">

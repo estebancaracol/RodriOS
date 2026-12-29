@@ -20,7 +20,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::broadcast;
 use tracing::{info, warn};
@@ -110,6 +110,19 @@ fn remember(saved: &mut Vec<Saved>, name: &str, path: &str) -> bool {
     true
 }
 
+/// Comillas simples de PowerShell: también cuentan las tipográficas.
+fn quoted(text: &str) -> String {
+    text.chars().flat_map(|c| std::iter::repeat_n(c, if "'\u{2018}\u{2019}\u{201a}\u{201b}".contains(c) { 2 } else { 1 })).collect()
+}
+
+pub(crate) struct Running {
+    pub session: String,
+    pub program: String,
+    pub cwd: String,
+    pub started: SystemTime,
+    pub task_id: Option<String>,
+}
+
 struct Output {
     buffer: VecDeque<u8>,
     tx: Option<broadcast::Sender<Vec<u8>>>,
@@ -127,6 +140,9 @@ struct Session {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     output: Arc<Mutex<Output>>,
+    /// Carpeta y hora de arranque: sirven para encontrar su registro de consumo.
+    cwd: String,
+    started: SystemTime,
     /// Clave secreta de una terminal PowerShell, para pedir que un agente se abra en su pestaña.
     hook: Option<String>,
 }
@@ -231,15 +247,39 @@ impl Terminals {
         lock(&self.agents).iter().find(|a| a.id == id).cloned()
     }
 
-    /// Abre una terminal que arranca el agente con una tarea.
-    pub(crate) fn start_task(&self, project: &Project, agent: &Agent, task_id: &str, prompt: &str, model: &str) -> anyhow::Result<()> {
+    /// Abre una terminal que arranca el agente con una tarea. `dirs` son carpetas fuera de la
+    /// suya en las que también puede trabajar (las notas compartidas del equipo).
+    pub(crate) fn start_task(&self, project: &Project, agent: &Agent, task_id: &str, prompt: &str, model: &str, dirs: &[String]) -> anyhow::Result<()> {
         let template = agent.task_template().ok_or_else(|| anyhow::anyhow!("{} no admite tareas", agent.name))?;
-        let with_task = Agent { cmd: template.replace("{prompt}", prompt), ..agent.clone() };
+        let mut cmd = template.replace("{prompt}", &quoted(prompt));
+        if matches!(agent.program(), "claude" | "codex") {
+            for dir in dirs {
+                cmd.push_str(&format!(" --add-dir '{}'", quoted(dir)));
+            }
+        }
+        let with_task = Agent { cmd, ..agent.clone() };
         let mut session = spawn_session(project, &with_task)?;
         session.task_id = Some(task_id.to_string());
         session.model = model.to_string();
         lock(&self.sessions).insert(Uuid::new_v4().to_string(), Arc::new(session));
         Ok(())
+    }
+
+    /// Terminales abiertas, para leer su consumo en los registros de cada IA.
+    pub(crate) fn running(&self) -> Vec<Running> {
+        let sessions = lock(&self.sessions);
+        sessions
+            .iter()
+            .map(|(id, s)| {
+                let program = self.agent(s.agent_id.split('~').next().unwrap_or("")).map(|a| a.program().to_string()).unwrap_or_default();
+                Running { session: id.clone(), program, cwd: s.cwd.clone(), started: s.started, task_id: s.task_id.clone() }
+            })
+            .collect()
+    }
+
+    /// Cierra las terminales de unas tareas (para poder quitar sus carpetas).
+    pub(crate) fn stop_tasks(&self, ids: &[String]) {
+        self.kill_where(|s| s.task_id.as_ref().is_some_and(|t| ids.contains(t)));
     }
 
     /// Estado de la terminal que ejecuta una tarea, con su código de salida.
@@ -354,6 +394,8 @@ fn spawn_session(project: &Project, agent: &Agent) -> anyhow::Result<Session> {
 
     Ok(Session {
         task_id: None,
+        cwd: project.path.clone(),
+        started: SystemTime::now(),
         project_id: project.id.clone(),
         agent_id: agent.id.clone(),
         name: agent.name.clone(),
@@ -655,6 +697,7 @@ pub async fn remove_project(State(state): State<AppState>, client: Client, Path(
         write_json(&t.projects_file, &*projects);
     }
     t.kill_where(|s| s.project_id == id);
+    state.watchers.forget(&id);
     StatusCode::NO_CONTENT.into_response()
 }
 

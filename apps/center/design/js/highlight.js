@@ -44,7 +44,7 @@
     const name = path.split('/').pop();
     const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
     const [label, badge, color, about, family] = TYPES[ext] || (/^\.(git|env|npm|editor)/.test(name)
-      ? ['Ajustes', '⚙', '#8b98a8', 'Configuración de una herramienta', 'data']
+      ? ['Ajustes', 'CFG', '#8b98a8', 'Configuración de una herramienta', 'data']
       : ['Texto', 'TXT', '#8b98a8', 'Texto sin formato', '']);
     return { label, badge, color, about, family };
   };

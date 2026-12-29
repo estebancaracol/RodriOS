@@ -1515,7 +1515,9 @@ select option::checkmark { order: 1; margin-left: auto; color: #8fbeff; }
 .ftype { flex-shrink: 0; display: inline-grid; place-items: center; min-width: 26px; height: 18px; padding: 0 3px; border-radius: 5px; font: 700 9.5px/1 "Cascadia Mono", Consolas, monospace; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
 .files-list button { justify-content: flex-start; align-items: center; }
 .files-list button span { flex: 1; min-width: 0; }
-.fdir { --c: #6ea8ff; font-size: 12px; }
+.fdir { --c: #6ea8ff; }
+.fdir::before { content: ""; width: 6px; height: 6px; border-right: 2px solid var(--c); border-bottom: 2px solid var(--c); transform: rotate(-45deg); }
+.fdir.open::before { transform: rotate(45deg); }
 .files-side { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
 .files-main { background: var(--bg-elevated); }
 .files-info { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: linear-gradient(90deg, rgba(79,140,255,.12), transparent 70%); }
@@ -1660,3 +1662,44 @@ select option::checkmark { order: 1; margin-left: auto; color: #8fbeff; }
 .ways em { margin-top: auto; font-style: normal; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px; background: rgba(240,180,92,.18); color: #f5c57a; }
 .ways em.free { background: rgba(62,207,142,.16); color: #5be0a3; }
 .creator-status { font-size: 13px; color: #8db6ff; min-height: 1em; }
+
+/* Equipo: plantillas y opciones */
+.team-templates { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.team-templates select { flex: 1; min-width: 220px; }
+.team-templates input { flex: 1; min-width: 200px; }
+.team-templates input, .team-leader input, .review-commit textarea { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-xs); color: var(--text); font: inherit; font-size: 13px; padding: 7px 10px; }
+.team-options { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elevated); }
+.team-options .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.team-options .check input { margin-top: 3px; accent-color: var(--accent); }
+.team-options .check span { display: flex; flex-direction: column; }
+.team-options .check small { color: var(--text-muted); font-size: 12px; }
+.team-options .check input:disabled + span { opacity: .5; }
+.team-leader { display: flex; flex-wrap: wrap; gap: 8px; padding-left: 26px; }
+.term-agent { height: auto; min-height: 96px; }
+.term-agent em.ctx { color: var(--cyan); opacity: .9; }
+
+/* Panel: Líder, ramas y revisión */
+.task.leader { border-color: rgba(124,108,255,.55); }
+.task-branch { font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+.task-review { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(240,180,92,.4); background: rgba(240,180,92,.08); font-size: 12.5px; }
+.task-review > strong, .task-review > div, .task-review > p { width: 100%; }
+.task-review > div { max-height: 220px; overflow: auto; }
+.team-run-tools { display: flex; gap: 14px; justify-content: flex-end; }
+.team-run-tools:empty { display: none; }
+.team-run-tools button { color: var(--accent); font-size: 12px; cursor: pointer; }
+.board-usage { font-size: 11.5px; color: var(--cyan); margin-top: 2px; }
+
+/* Revisión */
+.review-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; flex: 1; }
+.review-main .files-main { flex: 1; }
+.review-files { flex: 1; min-height: 0; overflow-y: auto; }
+.review-files span { display: flex; flex-direction: column; min-width: 0; }
+.review-files small.by { color: var(--accent); font-size: 10.5px; }
+.review-commit { display: flex; flex-direction: column; gap: 6px; }
+.review-commit label { font-size: 11.5px; color: var(--text-muted); }
+.review-commit textarea { resize: vertical; }
+.review-commit button:disabled { opacity: .45; cursor: default; }
+.files.review { grid-template-columns: 300px minmax(0, 1fr); }
+#reviewBranch { font-size: 12.5px; overflow-wrap: anywhere; }
+.review-files span, .review-files small.by { white-space: normal; overflow-wrap: anywhere; }
+.review-main .board-none { padding: 14px 16px; }
