@@ -111,6 +111,25 @@ Para usarlo desde el móvil, el teléfono debe estar en la misma red Wi-Fi:
 2. Ingresa el PIN de 6 dígitos.
 3. Si Windows solicita permiso de firewall, permite el acceso solo en redes privadas.
 
+## Versión empaquetada
+
+Crea una carpeta pequeña que funciona sin el código ni Rust:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\empaquetar-rodrios.ps1
+```
+
+Por defecto queda en `C:\RodriOS-app` y se abre con doble clic en `RodriOS.exe`. La interfaz va dentro del servidor, y la ventana lo enciende sin consola si no está en marcha.
+
+- Cerrar la ventana no apaga el servidor: sigue disponible en la red local hasta que pulses "Apagar servidor".
+- `-Destino <carpeta>`: crear el paquete en otro sitio.
+- `-AccesoDirecto`: crear o reemplazar `RodriOS.lnk` en el escritorio.
+- `-Limpiar`: borrar después las carpetas de compilación (`target`).
+- Para actualizar el paquete, ciérralo y vuelve a ejecutar el script. Sus datos se conservan.
+- La carpeta incluye tus datos en `.rodrios-data`: no la compartas tal cual.
+
+Solo se ha probado en el PC donde se compiló. En otro PC harán falta WebView2 y, posiblemente, el componente Microsoft Visual C++.
+
 ## Pruebas
 
 ```powershell
@@ -126,11 +145,11 @@ Las pruebas automáticas cubren partes del núcleo, no la interfaz completa.
 apps/center/core/     Servidor en Rust (API, terminales, equipo, revisión, skills)
 apps/center/design/   Interfaz web de escritorio
 apps/center/desktop/  Ventana de escritorio (WebView2)
-scripts/              Script de arranque en Windows
+scripts/              Arranque y empaquetado en Windows
 docs/api.md           Rutas del servidor
 ```
 
-Los datos locales se guardan en `apps/center/core/.rodrios-data/` (ignorado por Git).
+Al ejecutar desde el código, los datos locales se guardan en `apps/center/core/.rodrios-data/` (ignorado por Git).
 
 ## Seguridad
 

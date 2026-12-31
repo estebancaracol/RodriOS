@@ -7,7 +7,14 @@
 #![windows_subsystem = "windows"]
 
 use serde::Deserialize;
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    net::TcpStream,
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::Duration,
+};
 use tao::{
     dpi::LogicalSize as WindowSize,
     event::{Event, WindowEvent},
@@ -73,9 +80,57 @@ fn profile_dir() -> PathBuf {
         })
 }
 
+/// `true` si en el puerto responde el servidor de RodriOS (y no otra aplicación).
+fn core_alive(port: u16) -> bool {
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(400)) else { return false };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let request = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    reply.contains("rodrios-center-core")
+}
+
+/// En la versión empaquetada el servidor está junto a este programa: si no está
+/// encendido, se enciende sin consola. Sus datos quedan en `.rodrios-data`, ahí mismo.
+fn ensure_core(port: u16) -> Result<(), String> {
+    if core_alive(port) {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = exe.parent().ok_or("no se encontró la carpeta del programa")?;
+    let core = folder.join("rodrios-center-core.exe");
+    if !core.is_file() {
+        // Modo desarrollo: el servidor lo enciende el script de arranque.
+        return Ok(());
+    }
+    let mut command = Command::new(core);
+    command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = command.spawn().map_err(|e| format!("No se pudo encender el servidor: {e}"))?;
+    for _ in 0..100 {
+        if core_alive(port) {
+            return Ok(());
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("El servidor no arrancó. Comprueba que ningún otro programa use el puerto {port}."))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = std::env::var("RODRIOS_PORT").ok().and_then(|p| p.trim().parse().ok()).unwrap_or(8790);
     let home = format!("http://localhost:{port}/");
+    let started = ensure_core(port);
 
     let event_loop = EventLoopBuilder::<String>::with_user_event().build();
     let window = WindowBuilder::new()
@@ -92,9 +147,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let proxy = event_loop.create_proxy();
     let (ipc_home, nav_home) = (home.clone(), home.clone());
-    let hub = WebViewBuilder::new_with_web_context(&mut context)
-        // El número evita que se muestre una página guardada de una versión anterior.
-        .with_url(format!("{home}app/?v={}", std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0)))
+    // El número evita que se muestre una página guardada de una versión anterior.
+    let url = format!("{home}app/?v={}", std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0));
+    let builder = WebViewBuilder::new_with_web_context(&mut context);
+    let builder = match &started {
+        Ok(()) => builder.with_url(url),
+        Err(message) => builder.with_html(format!("<meta charset=utf-8><body style='font:16px system-ui;padding:40px'>{message}</body>")),
+    };
+    let hub = builder
         .with_bounds(fill(&window))
         .with_ipc_handler(move |req| {
             if req.uri().to_string().starts_with(&ipc_home) {

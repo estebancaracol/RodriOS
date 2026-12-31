@@ -1,3 +1,4 @@
+mod assets;
 mod auth;
 mod events;
 mod files;
@@ -216,16 +217,6 @@ async fn main() -> anyhow::Result<()> {
         shutdown: Arc::new(std::sync::Mutex::new(Some(shutdown_tx))),
     };
 
-    // UI de escritorio: ../design desde la carpeta actual; si no existe, junto al código fuente.
-    let design_dir = {
-        let from_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("..").join("design");
-        if from_cwd.join("index.html").exists() {
-            from_cwd
-        } else {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("design")
-        }
-    };
-
     let shutdown_state = state.clone();
     tokio::spawn(team::watch(state.clone()));
     let app = Router::new()
@@ -287,7 +278,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/review/:id/commit", post(review::commit))
         .route("/api/term/sessions/:id", delete(term::close))
         .route("/api/term/sessions/:id/ws", get(term::socket))
-        .nest_service("/app", tower_http::services::ServeDir::new(design_dir))
+        .nest_service("/app", get(assets::serve))
         // Que la ventana pregunte siempre si algo cambió, en vez de usar una copia vieja.
         .layer(axum::middleware::map_response(no_cache))
         .layer(axum::middleware::from_fn(auth::require_csrf_header))
